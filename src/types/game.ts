@@ -1,0 +1,155 @@
+/**
+ * Jungle Escape 3D - Core Type Definitions
+ */
+
+export type GameState =
+  | 'LOADING'
+  | 'MAIN_MENU'
+  | 'COUNTDOWN'
+  | 'PLAYING'
+  | 'PAUSED'
+  | 'GAME_OVER'
+  | 'EXPLORING';
+
+export type TimeOfDayPreset = 'AUTO' | 'DAY' | 'SUNSET' | 'NIGHT';
+
+export type WeatherType = 'AUTO' | 'CLEAR' | 'BREEZY' | 'RAIN';
+
+export interface BattleWorldStats {
+  hp: number;
+  maxHp: number;
+  stamina: number;
+  maxStamina: number;
+  enemiesDefeated: number;
+  activeEnemies: number;
+  wave: number;
+  comboCount: number;
+  isBlocking: boolean;
+  specialCooldown: number;
+  targetEnemyName: string | null;
+  targetEnemyHp: number;
+  targetEnemyMaxHp: number;
+  battleStatus: string | null;
+}
+
+export interface ExploreState {
+  locationName: string;
+  surfaceType: 'ROAD' | 'BRIDGE' | 'BEACH' | 'GRASS' | 'STONE' | 'WATER';
+  speedMode: 'IDLE' | 'WALK' | 'RUN' | 'JUMP';
+  timeOfDayLabel: string;
+  timeOfDayPreset: TimeOfDayPreset;
+  isNight: boolean;
+  weatherLabel: string;
+  weatherPreset: WeatherType;
+  isRaining: boolean;
+  nearbyPrompt: string | null;
+  interactFeedback: string | null;
+  interactionsCompleted: number;
+  totalInteractions: number;
+  coinsCollected: number;
+  isSprinting: boolean;
+  battle: BattleWorldStats;
+}
+
+export type Lane = -1 | 0 | 1;
+
+export type PowerUpType = 'SHIELD' | 'MAGNET' | 'SPEED_BOOST';
+
+export interface PowerUpState {
+  type: PowerUpType;
+  remainingTime: number;
+  maxDuration: number;
+}
+
+export interface CharacterDef {
+  id: string;
+  name: string;
+  title: string;
+  bodyColor: string;
+  accentColor: string;
+  hatColor: string;
+  avatarUrl?: string;
+  unlocked: boolean;
+  price: number;
+  perk: string;
+  speedMultiplier: number;
+  coinMultiplier: number;
+  shieldBonusSec: number;
+}
+
+export interface UpgradeConfig {
+  id: string;
+  name: string;
+  description: string;
+  icon: string;
+  level: number;
+  maxLevel: number;
+  basePrice: number;
+  priceMultiplier: number;
+  baseDuration: number;
+  durationPerLevel: number;
+}
+
+export interface SaveData {
+  version: number;
+  highScore: number;
+  bestDistance: number;
+  totalCoins: number;
+  selectedCharacterId: string;
+  unlockedCharacters: string[];
+  upgrades: {
+    magnet: number;
+    shield: number;
+    boost: number;
+    coinMultiplier: number;
+  };
+  settings: {
+    soundVolume: number;
+    musicVolume: number;
+    isMuted: boolean;
+    swipeSensitivity: number;
+  };
+}
+
+export interface BeastState {
+  isChasing: boolean;
+  proximity: number; // 0 (far) to 1 (right behind player)
+  wallHits: number;
+  statusMessage: string | null;
+}
+
+export type RunnerRouteId = 'JUNGLE' | 'OCEAN' | 'WATER_BRIDGE' | 'MOUNTAIN' | 'FOREST';
+
+export interface RunnerRouteInfo {
+  routeId: RunnerRouteId;
+  routeName: string;
+  nextRouteName: string;
+  progress: number;
+  bannerMessage: string | null;
+}
+
+export interface RunSummary {
+  score: number;
+  distance: number;
+  coins: number;
+  isNewHighScore: boolean;
+  isNewBestDistance: boolean;
+  deathReason?: 'TRAP' | 'BEAST' | 'BATTLE_DEFEAT';
+  mode?: 'RUNNER' | 'BATTLE';
+  killerName?: string | null;
+  enemiesDefeated?: number;
+  waveReached?: number;
+}
+
+export type AuthProviderType = 'email' | 'github';
+
+export interface AuthUser {
+  id: string;
+  name: string;
+  email: string;
+  provider: AuthProviderType;
+  avatarUrl?: string;
+  createdAt: string;
+  saveData?: SaveData;
+}
+
