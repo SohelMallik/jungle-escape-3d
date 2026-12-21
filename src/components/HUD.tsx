@@ -90,7 +90,7 @@ export const HUD: React.FC<HUDProps> = ({
       : 'bg-emerald-400';
 
   return (
-    <div className="absolute inset-0 pointer-events-none select-none flex flex-col justify-between p-4 md:p-6 overflow-hidden">
+    <div className="absolute inset-0 z-10 pointer-events-none select-none flex flex-col justify-between p-4 md:p-6 overflow-hidden">
       {/* Top Bar Stats */}
       <div className="flex flex-col gap-2 w-full">
         <div className="flex items-start justify-between w-full">
@@ -180,7 +180,7 @@ export const HUD: React.FC<HUDProps> = ({
           </div>
 
           {/* Right: Coins Collected, Character Switch, Sky Toggle & Pause */}
-          <div className="flex items-center gap-2 pointer-events-auto">
+          <div className="relative flex items-center gap-2 pointer-events-auto">
             <div className="flex items-center gap-2 bg-slate-950/85 border border-amber-500/35 px-3.5 py-1.5 rounded-xl shadow-lg">
               <span className="text-lg">🪙</span>
               <div className="flex flex-col">
@@ -216,45 +216,52 @@ export const HUD: React.FC<HUDProps> = ({
             >
               <Pause size={20} />
             </button>
+
+            {/* Active Power-Up Timers (Top-Right corner so they never block the player or center track) */}
+            {powerUps.length > 0 && (
+              <div className="absolute top-full right-0 mt-2 flex flex-col gap-1.5 w-40 md:w-48 pointer-events-none">
+                {powerUps.map((p) => {
+                  const ratio = Math.max(0, Math.min(1, p.remainingTime / p.maxDuration));
+                  const isShield = p.type === 'SHIELD';
+                  const isMagnet = p.type === 'MAGNET';
+
+                  const colorClass = isShield ? 'bg-amber-400' : isMagnet ? 'bg-cyan-400' : 'bg-emerald-400';
+                  const textClass = isShield ? 'text-amber-300' : isMagnet ? 'text-cyan-300' : 'text-emerald-300';
+                  const borderClass = isShield
+                    ? 'border-amber-500/40'
+                    : isMagnet
+                    ? 'border-cyan-500/40'
+                    : 'border-emerald-500/40';
+                  const Icon = isShield ? Shield : isMagnet ? Magnet : Zap;
+                  const label = isShield ? 'SHIELD' : isMagnet ? 'MAGNET' : 'BOOST';
+
+                  return (
+                    <div
+                      key={p.type}
+                      className={`w-full bg-slate-950/85 border ${borderClass} rounded-lg px-2.5 py-1.5 shadow-lg flex items-center gap-2`}
+                    >
+                      <div className={`p-1 rounded-md bg-slate-900 ${textClass} shrink-0`}>
+                        <Icon size={13} />
+                      </div>
+                      <div className="flex-1 min-w-0 flex flex-col gap-1">
+                        <div className="flex justify-between items-center text-[10px] font-bold font-mono leading-none">
+                          <span className={textClass}>{label}</span>
+                          <span className="text-slate-200">{p.remainingTime.toFixed(1)}s</span>
+                        </div>
+                        <div className="w-full h-1 bg-slate-800 rounded-full overflow-hidden">
+                          <div
+                            className={`h-full ${colorClass} rounded-full`}
+                            style={{ width: `${ratio * 100}%` }}
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         </div>
-      </div>
-
-      {/* Active Power-Up Timers (Bottom Center) */}
-      <div className="flex flex-col items-center gap-2 mb-2 w-full max-w-sm mx-auto">
-        {powerUps.map((p) => {
-          const ratio = Math.max(0, Math.min(1, p.remainingTime / p.maxDuration));
-          const isShield = p.type === 'SHIELD';
-          const isMagnet = p.type === 'MAGNET';
-
-          const colorClass = isShield ? 'bg-amber-400' : isMagnet ? 'bg-cyan-400' : 'bg-emerald-400';
-          const textClass = isShield ? 'text-amber-300' : isMagnet ? 'text-cyan-300' : 'text-emerald-300';
-          const Icon = isShield ? Shield : isMagnet ? Magnet : Zap;
-          const label = isShield ? 'SHIELD' : isMagnet ? 'MAGNET' : 'BOOST';
-
-          return (
-            <div
-              key={p.type}
-              className="w-full bg-slate-950/90 border border-slate-800 rounded-lg p-2 shadow-xl flex items-center gap-3"
-            >
-              <div className={`p-1.5 rounded-md bg-slate-900 ${textClass}`}>
-                <Icon size={16} />
-              </div>
-              <div className="flex-1 flex flex-col gap-1">
-                <div className="flex justify-between text-[11px] font-bold font-mono">
-                  <span className={textClass}>{label}</span>
-                  <span className="text-slate-300">{p.remainingTime.toFixed(1)}s</span>
-                </div>
-                <div className="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden">
-                  <div
-                    className={`h-full ${colorClass} rounded-full`}
-                    style={{ width: `${ratio * 100}%` }}
-                  />
-                </div>
-              </div>
-            </div>
-          );
-        })}
       </div>
 
       {/* Mobile On-Screen Action Controls (Transparent, accessible for touch users) */}
