@@ -89,76 +89,248 @@ export const HUD: React.FC<HUDProps> = ({
       ? 'bg-rose-500'
       : 'bg-emerald-400';
 
+  const renderPowerUps = (className: string) =>
+    powerUps.length > 0 ? (
+      <div className={className}>
+        {powerUps.map((p) => {
+          const ratio = Math.max(0, Math.min(1, p.remainingTime / p.maxDuration));
+          const isShield = p.type === 'SHIELD';
+          const isMagnet = p.type === 'MAGNET';
+
+          const colorClass = isShield ? 'bg-amber-400' : isMagnet ? 'bg-cyan-400' : 'bg-emerald-400';
+          const textClass = isShield ? 'text-amber-300' : isMagnet ? 'text-cyan-300' : 'text-emerald-300';
+          const borderClass = isShield
+            ? 'border-amber-500/40'
+            : isMagnet
+            ? 'border-cyan-500/40'
+            : 'border-emerald-500/40';
+          const Icon = isShield ? Shield : isMagnet ? Magnet : Zap;
+          const label = isShield ? 'SHIELD' : isMagnet ? 'MAGNET' : 'BOOST';
+
+          return (
+            <div
+              key={p.type}
+              className={`w-full bg-slate-950/85 border ${borderClass} rounded-lg px-2 py-1 shadow-lg flex items-center gap-1.5`}
+            >
+              <div className={`p-1 rounded-md bg-slate-900 ${textClass} shrink-0`}>
+                <Icon size={12} />
+              </div>
+              <div className="flex-1 min-w-0 flex flex-col gap-0.5">
+                <div className="flex justify-between items-center text-[9px] sm:text-[10px] font-bold font-mono leading-none">
+                  <span className={textClass}>{label}</span>
+                  <span className="text-slate-200">{p.remainingTime.toFixed(1)}s</span>
+                </div>
+                <div className="w-full h-1 bg-slate-800 rounded-full overflow-hidden">
+                  <div
+                    className={`h-full ${colorClass} rounded-full`}
+                    style={{ width: `${ratio * 100}%` }}
+                  />
+                </div>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    ) : null;
+
   return (
-    <div className="absolute inset-0 z-10 pointer-events-none select-none flex flex-col justify-between p-4 md:p-6 overflow-hidden">
-      {/* Top Bar Stats */}
-      <div className="flex flex-col gap-2 w-full">
-        <div className="flex items-start justify-between w-full">
-          {/* Left: Distance, Speed & Seamless 10-Route Sequence Progression */}
-          <div className="flex flex-col gap-1.5 pointer-events-auto">
-            <div className="flex items-center gap-2.5 bg-slate-950/85 border border-emerald-500/35 px-3.5 py-1.5 rounded-xl shadow-lg">
+    <div className="absolute inset-0 z-10 pointer-events-none select-none flex flex-col justify-between safe-pad overflow-hidden">
+      {/* Top Bar Stats (100% feature & label parity across Mobile & Laptop) */}
+      <div className="flex flex-col gap-1.5 sm:gap-2 w-full">
+        {/* Row 1: Distance | Score | Gold + (Hero/Sky on sm+) + Pause */}
+        <div className="flex items-center sm:items-start justify-between gap-1 sm:gap-2 w-full min-w-0">
+          {/* Left: Distance (plus Speed/Route/Beast stacked on sm+) */}
+          <div className="flex flex-col gap-1.5 pointer-events-auto min-w-0 shrink">
+            <div className="flex items-center gap-1.5 sm:gap-2.5 bg-slate-950/85 border border-emerald-500/35 px-2 sm:px-3.5 py-1 sm:py-1.5 rounded-xl shadow-lg">
               {activeCharacter?.avatarUrl ? (
                 <img
                   src={activeCharacter.avatarUrl}
                   alt={activeCharacter.name}
-                  className="w-7 h-7 rounded-lg object-cover border border-amber-400/70 shrink-0 shadow"
+                  className="w-6 h-6 sm:w-7 sm:h-7 rounded-lg object-cover border border-amber-400/70 shrink-0 shadow"
                 />
               ) : (
                 <div
-                  className="w-7 h-7 rounded-lg flex items-center justify-center text-[11px] font-black text-white border border-amber-400/70 shrink-0 shadow"
+                  className="w-6 h-6 sm:w-7 sm:h-7 rounded-lg flex items-center justify-center text-[10px] sm:text-[11px] font-black text-white border border-amber-400/70 shrink-0 shadow"
                   style={{ backgroundColor: activeCharacter?.bodyColor || '#ea580c' }}
                 >
                   {(activeCharacter?.name || 'R').slice(0, 2).toUpperCase()}
                 </div>
               )}
-              <div className="flex flex-col">
-                <span className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Distance</span>
-                <span className="text-white font-mono font-bold text-base md:text-lg leading-tight">
-                  {distance.toLocaleString()} <span className="text-xs text-emerald-400 font-normal">m</span>
+              <div className="flex flex-col leading-none">
+                <span className="text-[7.5px] sm:text-[10px] uppercase tracking-wider text-slate-400 font-semibold">
+                  Distance
+                </span>
+                <span className="text-white font-mono font-bold text-xs sm:text-base md:text-lg leading-tight whitespace-nowrap">
+                  {distance.toLocaleString()}
+                  <span className="text-[9px] sm:text-xs text-emerald-400 font-normal ml-0.5">m</span>
                 </span>
               </div>
             </div>
-            <div className="text-[11px] text-slate-200 bg-slate-950/75 rounded-lg font-mono px-2 py-0.5 self-start">
+
+            {/* Desktop/Tablet Speed, Route & Beast */}
+            <div className="hidden sm:flex flex-col gap-1.5">
+              <div className="text-[11px] text-slate-200 bg-slate-950/75 rounded-lg font-mono px-2 py-0.5 self-start">
+                Speed: <span className="text-amber-400 font-bold">{speed}</span> m/s
+              </div>
+              {routeInfo && (
+                <button
+                  type="button"
+                  onClick={onOpenRoutes}
+                  className="text-left bg-slate-950/85 hover:bg-slate-900 border border-slate-700/90 hover:border-amber-400/60 rounded-lg px-2.5 py-1.5 w-48 shadow-lg transition cursor-pointer"
+                  title="Click to Change Route"
+                >
+                  <div className="flex items-center justify-between text-[10px] font-bold tracking-wider uppercase text-white gap-1">
+                    <span className="flex items-center gap-1 truncate">
+                      <Compass size={11} className="text-amber-400 shrink-0" />
+                      {routeInfo.routeName}
+                    </span>
+                    <span className="text-slate-400 font-normal shrink-0">{Math.round(routeInfo.progress * 100)}%</span>
+                  </div>
+                  <div className="w-full h-1 bg-slate-800 rounded-full overflow-hidden my-1">
+                    <div
+                      className={`h-full ${routeAccent}`}
+                      style={{ width: `${Math.round(routeInfo.progress * 100)}%` }}
+                    />
+                  </div>
+                  <div className="text-[10px] text-slate-400 tracking-wide truncate">
+                    Next: <span className="text-slate-200 font-semibold">{routeInfo.nextRouteName}</span>
+                  </div>
+                </button>
+              )}
+
+              {(beastState.isChasing || beastState.wallHits > 0) && (
+                <div
+                  className={`w-48 px-2.5 py-1 rounded-lg border shadow-md flex items-center gap-1.5 text-[10px] font-extrabold tracking-wide ${
+                    beastState.isChasing
+                      ? 'bg-red-950/90 border-red-500/70 text-red-200'
+                      : 'bg-amber-950/90 border-amber-500/60 text-amber-200'
+                  }`}
+                >
+                  {beastState.isChasing ? (
+                    <Flame size={12} className="text-red-400 shrink-0" />
+                  ) : (
+                    <AlertTriangle size={12} className="text-amber-400 shrink-0" />
+                  )}
+                  <span className="truncate">
+                    {beastState.isChasing
+                      ? 'Beast Close! Stay Clear'
+                      : `Wall Hit (${beastState.wallHits}/2)`}
+                  </span>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Center: Top Score */}
+          <div className="flex flex-col items-center shrink-0">
+            <div className="bg-slate-950/85 border border-amber-500/45 px-2 sm:px-4 py-1 sm:py-1.5 rounded-xl shadow-lg flex flex-col items-center">
+              <span className="text-[7.5px] sm:text-[9px] uppercase tracking-widest text-amber-400 font-extrabold">
+                Score
+              </span>
+              <span className="text-xs sm:text-xl md:text-2xl font-extrabold font-mono text-amber-300 leading-tight">
+                {score.toString().padStart(6, '0')}
+              </span>
+            </div>
+          </div>
+
+          {/* Right: Gold, (Hero/Sky on sm+), Pause & Power-Up Stack */}
+          <div className="relative flex items-center gap-1 sm:gap-2 pointer-events-auto shrink-0">
+            <div className="flex items-center gap-1 sm:gap-2 bg-slate-950/85 border border-amber-500/35 px-1.5 sm:px-3.5 py-1 sm:py-1.5 rounded-xl shadow-lg">
+              <span className="text-sm sm:text-lg leading-none">🪙</span>
+              <div className="flex flex-col leading-none">
+                <span className="text-[7.5px] sm:text-[10px] uppercase tracking-wider text-slate-400 font-semibold">
+                  Gold
+                </span>
+                <span className="text-amber-400 font-mono font-bold text-xs sm:text-base md:text-lg leading-tight">
+                  {coins}
+                </span>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={onOpenCharacters}
+              className="hidden sm:flex h-11 px-3 bg-slate-950/85 hover:bg-slate-900 border border-amber-400/45 rounded-xl items-center gap-1.5 text-amber-200 text-xs font-bold shadow-xl cursor-pointer transition whitespace-nowrap"
+              title="Change Character"
+            >
+              <Users size={15} className="text-amber-400 shrink-0" />
+              <span>Hero</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onCycleTimeOfDay}
+              className="hidden sm:flex h-11 px-3 bg-slate-950/85 hover:bg-slate-900 border border-sky-400/40 rounded-xl items-center gap-1.5 text-sky-200 text-xs font-bold shadow-xl cursor-pointer transition whitespace-nowrap"
+              title={`Sky: ${skyTimeLabel} (Press T to switch)`}
+            >
+              {isNight ? (
+                <Moon size={15} className="text-indigo-300 shrink-0" />
+              ) : (
+                <Sun size={15} className="text-amber-300 shrink-0" />
+              )}
+              <span>{skyTimeLabel}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onPause}
+              className="touch-btn w-8 h-8 sm:w-11 sm:h-11 bg-slate-950/90 hover:bg-slate-800 active:scale-95 transition border border-slate-700/80 rounded-xl flex items-center justify-center text-amber-400 shadow-xl cursor-pointer"
+              title="Pause Game (Esc)"
+              aria-label="Pause Game"
+            >
+              <Pause size={16} className="sm:w-5 sm:h-5" />
+            </button>
+
+            {/* Desktop/Tablet Active Power-Up Timers (Top-Right corner) */}
+            {renderPowerUps('hidden sm:flex absolute top-full right-0 mt-2 flex-col gap-1.5 w-44 md:w-48 pointer-events-none')}
+          </div>
+        </div>
+
+        {/* Mobile Row 2: Full PC-Parity Left Stack (Speed, Route + Next, Beast) + Right Stack (Hero, Sky label, Power-Ups) */}
+        <div className="flex sm:hidden items-start justify-between gap-1.5 w-full">
+          <div className="flex flex-col gap-1 pointer-events-auto min-w-0 max-w-[54%]">
+            <div className="text-[9.5px] text-slate-200 bg-slate-950/80 rounded-md font-mono px-1.5 py-0.5 self-start whitespace-nowrap">
               Speed: <span className="text-amber-400 font-bold">{speed}</span> m/s
             </div>
+
             {routeInfo && (
               <button
+                type="button"
                 onClick={onOpenRoutes}
-                className="text-left bg-slate-950/85 hover:bg-slate-900 border border-slate-700/90 hover:border-amber-400/60 rounded-lg px-2.5 py-1.5 w-48 shadow-lg transition cursor-pointer"
-                title="Click to Change Route"
+                className="touch-btn text-left bg-slate-950/85 border border-slate-700/90 rounded-lg px-2 py-1 w-full max-w-[178px] shadow-lg cursor-pointer"
+                aria-label="Change Route"
               >
-                <div className="flex items-center justify-between text-[10px] font-bold tracking-wider uppercase text-white">
+                <div className="flex items-center justify-between text-[8.5px] font-bold tracking-wide uppercase text-white gap-1">
                   <span className="flex items-center gap-1 truncate">
-                    <Compass size={11} className="text-amber-400 shrink-0" />
+                    <Compass size={10} className="text-amber-400 shrink-0" />
                     {routeInfo.routeName}
                   </span>
-                  <span className="text-slate-400 font-normal">{Math.round(routeInfo.progress * 100)}%</span>
+                  <span className="text-slate-400 font-normal shrink-0">{Math.round(routeInfo.progress * 100)}%</span>
                 </div>
-                <div className="w-full h-1 bg-slate-800 rounded-full overflow-hidden my-1">
+                <div className="w-full h-1 bg-slate-800 rounded-full overflow-hidden my-0.5">
                   <div
                     className={`h-full ${routeAccent}`}
                     style={{ width: `${Math.round(routeInfo.progress * 100)}%` }}
                   />
                 </div>
-                <div className="text-[10px] text-slate-400 tracking-wide">
+                <div className="text-[8.5px] text-slate-400 truncate">
                   Next: <span className="text-slate-200 font-semibold">{routeInfo.nextRouteName}</span>
                 </div>
               </button>
             )}
 
-            {/* Compact corner-only Beast / Wall-Hit indicator (never blocks center track view) */}
             {(beastState.isChasing || beastState.wallHits > 0) && (
               <div
-                className={`w-48 px-2.5 py-1 rounded-lg border shadow-md flex items-center gap-1.5 text-[10px] font-extrabold tracking-wide ${
+                className={`px-1.5 py-0.5 rounded-md border flex items-center gap-1 text-[8.5px] font-extrabold max-w-[178px] ${
                   beastState.isChasing
                     ? 'bg-red-950/90 border-red-500/70 text-red-200'
                     : 'bg-amber-950/90 border-amber-500/60 text-amber-200'
                 }`}
               >
                 {beastState.isChasing ? (
-                  <Flame size={12} className="text-red-400 shrink-0" />
+                  <Flame size={10} className="text-red-400 shrink-0" />
                 ) : (
-                  <AlertTriangle size={12} className="text-amber-400 shrink-0" />
+                  <AlertTriangle size={10} className="text-amber-400 shrink-0" />
                 )}
                 <span className="truncate">
                   {beastState.isChasing
@@ -169,132 +341,89 @@ export const HUD: React.FC<HUDProps> = ({
             )}
           </div>
 
-          {/* Center: Compact Top Score */}
-          <div className="flex flex-col items-center">
-            <div className="bg-slate-950/85 border border-amber-500/45 px-4 py-1.5 rounded-xl shadow-lg flex flex-col items-center">
-              <span className="text-[9px] uppercase tracking-widest text-amber-400 font-extrabold">Score</span>
-              <span className="text-xl md:text-2xl font-extrabold font-mono text-amber-300 leading-tight">
-                {score.toString().padStart(6, '0')}
-              </span>
+          <div className="flex flex-col items-end gap-1 pointer-events-auto shrink-0 max-w-[46%]">
+            <div className="flex flex-wrap justify-end items-center gap-1">
+              <button
+                type="button"
+                onClick={onOpenCharacters}
+                className="touch-btn h-7 px-2 bg-slate-950/85 border border-amber-400/45 rounded-lg flex items-center gap-1 text-amber-200 text-[9.5px] font-bold shadow cursor-pointer whitespace-nowrap"
+                aria-label="Change Character"
+              >
+                <Users size={12} className="text-amber-400 shrink-0" />
+                <span>Hero</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={onCycleTimeOfDay}
+                className="touch-btn h-7 px-2 bg-slate-950/85 border border-sky-400/40 rounded-lg flex items-center gap-1 text-sky-200 text-[9.5px] font-bold shadow cursor-pointer whitespace-nowrap"
+                aria-label={`Sky: ${skyTimeLabel}`}
+              >
+                {isNight ? (
+                  <Moon size={12} className="text-indigo-300 shrink-0" />
+                ) : (
+                  <Sun size={12} className="text-amber-300 shrink-0" />
+                )}
+                <span className="max-w-[92px] truncate">{skyTimeLabel}</span>
+              </button>
             </div>
-          </div>
 
-          {/* Right: Coins Collected, Character Switch, Sky Toggle & Pause */}
-          <div className="relative flex items-center gap-2 pointer-events-auto">
-            <div className="flex items-center gap-2 bg-slate-950/85 border border-amber-500/35 px-3.5 py-1.5 rounded-xl shadow-lg">
-              <span className="text-lg">🪙</span>
-              <div className="flex flex-col">
-                <span className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Gold</span>
-                <span className="text-amber-400 font-mono font-bold text-base md:text-lg leading-tight">
-                  {coins}
-                </span>
-              </div>
-            </div>
-
-            <button
-              onClick={onOpenCharacters}
-              className="h-11 px-3 bg-slate-950/85 hover:bg-slate-900 border border-amber-400/45 rounded-xl flex items-center gap-1.5 text-amber-200 text-xs font-bold shadow-xl cursor-pointer transition"
-              title="Change Character"
-            >
-              <Users size={15} className="text-amber-400" />
-              <span className="hidden lg:inline">Hero</span>
-            </button>
-
-            <button
-              onClick={onCycleTimeOfDay}
-              className="hidden sm:flex h-11 px-3 bg-slate-950/85 hover:bg-slate-900 border border-sky-400/40 rounded-xl items-center gap-1.5 text-sky-200 text-xs font-bold shadow-xl cursor-pointer transition"
-              title={`Sky: ${skyTimeLabel} (Press T to switch)`}
-            >
-              {isNight ? <Moon size={15} className="text-indigo-300" /> : <Sun size={15} className="text-amber-300" />}
-              <span className="hidden lg:inline">{skyTimeLabel}</span>
-            </button>
-
-            <button
-              onClick={onPause}
-              className="w-11 h-11 bg-slate-950/90 hover:bg-slate-800 active:scale-95 transition border border-slate-700/80 rounded-xl flex items-center justify-center text-amber-400 shadow-xl cursor-pointer"
-              title="Pause Game (Esc)"
-            >
-              <Pause size={20} />
-            </button>
-
-            {/* Active Power-Up Timers (Top-Right corner so they never block the player or center track) */}
-            {powerUps.length > 0 && (
-              <div className="absolute top-full right-0 mt-2 flex flex-col gap-1.5 w-40 md:w-48 pointer-events-none">
-                {powerUps.map((p) => {
-                  const ratio = Math.max(0, Math.min(1, p.remainingTime / p.maxDuration));
-                  const isShield = p.type === 'SHIELD';
-                  const isMagnet = p.type === 'MAGNET';
-
-                  const colorClass = isShield ? 'bg-amber-400' : isMagnet ? 'bg-cyan-400' : 'bg-emerald-400';
-                  const textClass = isShield ? 'text-amber-300' : isMagnet ? 'text-cyan-300' : 'text-emerald-300';
-                  const borderClass = isShield
-                    ? 'border-amber-500/40'
-                    : isMagnet
-                    ? 'border-cyan-500/40'
-                    : 'border-emerald-500/40';
-                  const Icon = isShield ? Shield : isMagnet ? Magnet : Zap;
-                  const label = isShield ? 'SHIELD' : isMagnet ? 'MAGNET' : 'BOOST';
-
-                  return (
-                    <div
-                      key={p.type}
-                      className={`w-full bg-slate-950/85 border ${borderClass} rounded-lg px-2.5 py-1.5 shadow-lg flex items-center gap-2`}
-                    >
-                      <div className={`p-1 rounded-md bg-slate-900 ${textClass} shrink-0`}>
-                        <Icon size={13} />
-                      </div>
-                      <div className="flex-1 min-w-0 flex flex-col gap-1">
-                        <div className="flex justify-between items-center text-[10px] font-bold font-mono leading-none">
-                          <span className={textClass}>{label}</span>
-                          <span className="text-slate-200">{p.remainingTime.toFixed(1)}s</span>
-                        </div>
-                        <div className="w-full h-1 bg-slate-800 rounded-full overflow-hidden">
-                          <div
-                            className={`h-full ${colorClass} rounded-full`}
-                            style={{ width: `${ratio * 100}%` }}
-                          />
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
+            {renderPowerUps('flex flex-col gap-1 w-32 pointer-events-none')}
           </div>
         </div>
       </div>
 
-      {/* Mobile On-Screen Action Controls (Transparent, accessible for touch users) */}
-      <div className="flex justify-between items-end w-full pb-2 md:hidden pointer-events-auto">
+      {/* On-Screen Action Controls (Shown on phones, tablets & coarse-pointer touch screens) */}
+      <div className="show-on-touch justify-between items-end w-full pointer-events-auto">
         {/* Left/Right Lane buttons */}
-        <div className="flex gap-3">
+        <div className="flex gap-2 sm:gap-3">
           <button
-            onClick={onMoveLeft}
-            className="w-14 h-14 bg-slate-950/70 active:bg-amber-600/60 border border-slate-700/60 rounded-2xl flex items-center justify-center text-white active:scale-95 transition shadow-2xl"
+            type="button"
+            onPointerDown={(e) => {
+              e.stopPropagation();
+              onMoveLeft();
+            }}
+            className="touch-btn w-13 h-13 sm:w-16 sm:h-16 bg-slate-950/75 active:bg-amber-600/70 border border-slate-700/70 rounded-2xl flex items-center justify-center text-white active:scale-95 transition shadow-2xl cursor-pointer"
+            aria-label="Move Left"
           >
-            <ArrowLeft size={26} />
+            <ArrowLeft size={24} />
           </button>
           <button
-            onClick={onMoveRight}
-            className="w-14 h-14 bg-slate-950/70 active:bg-amber-600/60 border border-slate-700/60 rounded-2xl flex items-center justify-center text-white active:scale-95 transition shadow-2xl"
+            type="button"
+            onPointerDown={(e) => {
+              e.stopPropagation();
+              onMoveRight();
+            }}
+            className="touch-btn w-13 h-13 sm:w-16 sm:h-16 bg-slate-950/75 active:bg-amber-600/70 border border-slate-700/70 rounded-2xl flex items-center justify-center text-white active:scale-95 transition shadow-2xl cursor-pointer"
+            aria-label="Move Right"
           >
-            <ArrowRight size={26} />
+            <ArrowRight size={24} />
           </button>
         </div>
 
         {/* Jump / Slide buttons */}
-        <div className="flex gap-3">
+        <div className="flex gap-2 sm:gap-3">
           <button
-            onClick={onJump}
-            className="w-14 h-14 bg-amber-600/80 active:bg-amber-500 border border-amber-400/60 rounded-2xl flex items-center justify-center text-white active:scale-95 transition shadow-2xl"
+            type="button"
+            onPointerDown={(e) => {
+              e.stopPropagation();
+              onJump();
+            }}
+            className="touch-btn w-13 h-13 sm:w-16 sm:h-16 bg-amber-600/85 active:bg-amber-500 border border-amber-400/70 rounded-2xl flex items-center justify-center text-white active:scale-95 transition shadow-2xl cursor-pointer"
+            aria-label="Jump"
           >
-            <ArrowUp size={26} />
+            <ArrowUp size={24} />
           </button>
           <button
-            onClick={onSlide}
-            className="w-14 h-14 bg-slate-950/70 active:bg-amber-600/60 border border-slate-700/60 rounded-2xl flex items-center justify-center text-white active:scale-95 transition shadow-2xl"
+            type="button"
+            onPointerDown={(e) => {
+              e.stopPropagation();
+              onSlide();
+            }}
+            className="touch-btn w-13 h-13 sm:w-16 sm:h-16 bg-slate-950/75 active:bg-amber-600/70 border border-slate-700/70 rounded-2xl flex items-center justify-center text-white active:scale-95 transition shadow-2xl cursor-pointer"
+            aria-label="Slide"
           >
-            <ArrowDown size={26} />
+            <ArrowDown size={24} />
           </button>
         </div>
       </div>

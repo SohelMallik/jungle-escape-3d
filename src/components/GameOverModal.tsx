@@ -18,8 +18,8 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
   const isBattleMode = summary.mode === 'BATTLE';
 
   return (
-    <div className="absolute inset-0 bg-slate-950/92 flex items-center justify-center p-6 z-40 animate-fade-in select-none">
-      <div className="bg-slate-900 border-2 border-amber-500/50 rounded-3xl max-w-sm w-full p-6 shadow-2xl flex flex-col items-center text-center">
+    <div className="absolute inset-0 bg-slate-950/92 flex items-center justify-center p-3 sm:p-6 z-40 animate-fade-in select-none">
+      <div className="bg-slate-900 border-2 border-amber-500/50 rounded-3xl max-w-sm w-full max-h-full overflow-y-auto p-5 sm:p-6 shadow-2xl flex flex-col items-center text-center">
         {/* Banner */}
         {isBattleMode ? (
           <div className="w-20 h-20 bg-red-500/20 border-2 border-red-500/70 rounded-3xl flex items-center justify-center text-red-400 shadow-[0_0_25px_rgba(239,68,68,0.45)] mb-3">

@@ -84,9 +84,17 @@ export class GameEngine {
   private particleUploadAccum = 0;
   private cameraShakeTimer = 0;
   private isSoftwareGl = false;
+  private isLowEndDevice = false;
+  private qualityTier: 0 | 1 | 2 = 0;
+  private currentPixelRatio = 1;
+  private resizeObserver: ResizeObserver | null = null;
   private avgFrameMs = 16.6;
   private lowFpsAccum = 0;
   private autoDisabledShadows = false;
+  private isTabHidden = false;
+  private pausedRenderAccum = 0;
+  private hasRenderedPausedFrame = false;
+  private lastGameStateForLoop: GameState = 'LOADING';
 
   // Unified Atmosphere & Dual World Groups
   private skySystem!: SkyAndWaterSystem;
@@ -276,22 +284,43 @@ export class GameEngine {
       return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
     })();
 
+    this.isLowEndDevice = (() => {
+      const nav = navigator as Navigator & { deviceMemory?: number };
+      const cores = nav.hardwareConcurrency ?? 8;
+      const mem = nav.deviceMemory ?? 8;
+      const coarse =
+        typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
+      return cores <= 4 || mem <= 4 || (coarse && Math.min(window.innerWidth, window.innerHeight) < 600);
+    })();
+
+    this.qualityTier = this.isSoftwareGl ? 2 : this.isLowEndDevice ? 1 : 0;
+    this.particleCount = this.qualityTier === 0 ? 64 : this.qualityTier === 1 ? 36 : 20;
+
+    // Balanced pixel ratio: crisp on PC/laptop without wasteful 2x-3x retina fill-rate lag
+    const dpr = window.devicePixelRatio || 1;
+    this.currentPixelRatio = this.isSoftwareGl
+      ? 1
+      : this.isLowEndDevice
+      ? 1
+      : Math.min(dpr, 1.25);
+
     this.renderer = new THREE.WebGLRenderer({
-      antialias: !this.isSoftwareGl,
+      antialias: !this.isSoftwareGl && !this.isLowEndDevice,
       alpha: false,
       powerPreference: 'high-performance',
     });
     this.renderer.setSize(this.container.clientWidth || 800, this.container.clientHeight || 600);
-    // Cap pixel ratio at 1.0 to eliminate high-DPI fragment fill-rate lag while preserving antialiasing on hardware GPUs
-    this.renderer.setPixelRatio(1);
+    this.renderer.setPixelRatio(this.currentPixelRatio);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.15;
-    this.renderer.shadowMap.enabled = !this.isSoftwareGl;
+    this.renderer.shadowMap.enabled = !this.isSoftwareGl && !this.isLowEndDevice;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.autoDisabledShadows = !this.renderer.shadowMap.enabled;
     this.container.appendChild(this.renderer.domElement);
 
-    setTextureMaxAnisotropy(this.renderer.capabilities.getMaxAnisotropy());
+    const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
+    setTextureMaxAnisotropy(this.isLowEndDevice ? Math.min(2, maxAniso) : Math.min(4, maxAniso));
 
     this.scene = new THREE.Scene();
     this.scene.fog = new THREE.FogExp2(0xa6d8f5, 0.0055);
@@ -312,7 +341,7 @@ export class GameEngine {
     // 1. Dynamic Sun / Moon Directional Light with Crisp Fast Shadows
     this.dirLight = new THREE.DirectionalLight(0xfff9e6, 2.85);
     this.dirLight.position.set(18, 34, 14);
-    this.dirLight.castShadow = !this.isSoftwareGl;
+    this.dirLight.castShadow = !this.isSoftwareGl && !this.isLowEndDevice;
     const shadowSize = 512;
     this.dirLight.shadow.mapSize.width = shadowSize;
     this.dirLight.shadow.mapSize.height = shadowSize;
@@ -345,13 +374,39 @@ export class GameEngine {
     // 5. Floating Atmospheric Sunbeam Dust Motes & Night Fireflies
     this.initAmbientParticles();
 
-    const aspect = (this.container.clientWidth || 800) / (this.container.clientHeight || 600);
-    this.camera = new THREE.PerspectiveCamera(65, aspect, 0.2, 360);
+    const initW = this.container.clientWidth || 800;
+    const initH = this.container.clientHeight || 600;
+    const aspect = initW / Math.max(1, initH);
+    this.camera = new THREE.PerspectiveCamera(this.computeResponsiveFov(aspect), aspect, 0.2, 360);
     this.camera.position.set(0, 3.8, -5.8);
     this.camera.lookAt(0, 1.4, 6.0);
 
     window.addEventListener('resize', this.onWindowResize);
+    window.addEventListener('orientationchange', this.onWindowResize);
+    window.visualViewport?.addEventListener('resize', this.onWindowResize);
+    document.addEventListener('visibilitychange', this.onVisibilityChange);
+    if (typeof ResizeObserver !== 'undefined') {
+      this.resizeObserver = new ResizeObserver(() => this.onWindowResize());
+      this.resizeObserver.observe(this.container);
+    }
   }
+
+  private computeResponsiveFov(aspect: number): number {
+    // Slightly widen FOV on narrow portrait phones so all 3 runner lanes stay clearly visible
+    if (aspect < 0.85) {
+      return Math.min(84, Math.max(65, Math.round(65 * (0.88 / Math.max(0.55, aspect)))));
+    }
+    return 65;
+  }
+
+  private onVisibilityChange = () => {
+    this.isTabHidden = document.hidden;
+    if (!this.isTabHidden) {
+      // Reset delta spike when returning to tab or unlocking phone
+      this.clock.getDelta();
+      this.hasRenderedPausedFrame = false;
+    }
+  };
 
   private initAmbientParticles() {
     const positions = new Float32Array(this.particleCount * 3);
@@ -406,7 +461,7 @@ export class GameEngine {
       }
     }
     this.particleUploadAccum += dt;
-    if (this.particleUploadAccum >= 0.033) {
+    if (this.particleUploadAccum >= 0.05) {
       this.particleUploadAccum = 0;
       posAttr.needsUpdate = true;
     }
@@ -415,10 +470,15 @@ export class GameEngine {
   private onWindowResize = () => {
     if (!this.container || !this.renderer || !this.camera) return;
     const width = Math.max(1, this.container.clientWidth);
-    const height = Math.max(1, this.container.clientHeight);
-    this.camera.aspect = width / height;
+    const vpH = window.visualViewport?.height;
+    const containerH = this.container.clientHeight;
+    const height = Math.max(1, vpH && vpH > 0 ? Math.min(containerH || vpH, Math.round(vpH)) : containerH);
+    const aspect = width / height;
+    this.camera.aspect = aspect;
+    this.camera.fov = this.computeResponsiveFov(aspect);
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(width, height);
+    this.hasRenderedPausedFrame = false;
   };
 
   private initOpenWorld() {
@@ -1604,6 +1664,14 @@ export class GameEngine {
     this.syncExploreState();
   }
 
+  public setExploreSprintMode(sprinting: boolean) {
+    this.exploreSprintToggle = sprinting;
+    if (!sprinting) {
+      this.exploreInput.sprint = false;
+    }
+    this.syncExploreState();
+  }
+
   public exploreJump() {
     if (this.gameState !== 'EXPLORING' || this.isBattleDying) return;
     if (this.exploreIsGrounded) {
@@ -1659,9 +1727,18 @@ export class GameEngine {
   }
 
   public orbitExploreCamera(deltaX: number, deltaY: number) {
-    if (this.gameState !== 'EXPLORING') return;
-    this.exploreCamYaw -= deltaX * 0.0055;
+    if (this.gameState !== 'EXPLORING' || this.isBattleDying) return;
+    const yawDelta = deltaX * 0.006;
+    this.exploreCamYaw -= yawDelta;
     this.exploreCamPitch = Math.max(0.08, Math.min(0.82, this.exploreCamPitch + deltaY * 0.0042));
+
+    // Align the character's facing direction with screen movement when turning (idle or running forward)
+    if (!this.exploreInput.left && !this.exploreInput.right && !this.exploreInput.backward) {
+      this.exploreCharYaw = this.exploreCamYaw;
+      if (this.playerInstance) {
+        this.playerInstance.group.rotation.y = this.exploreCharYaw;
+      }
+    }
   }
 
   public triggerExploreInteract() {
@@ -1969,7 +2046,7 @@ export class GameEngine {
             const status = gl.clientWaitSync(sync, 0, 0);
             if (status === gl.ALREADY_SIGNALED || status === gl.CONDITION_SATISFIED) {
               gl.deleteSync(sync);
-              this.loopTimerId = window.setTimeout(cb, 32);
+              this.loopTimerId = window.setTimeout(cb, 80);
             } else {
               this.loopTimerId = window.setTimeout(poll, 6);
             }
@@ -1983,29 +2060,64 @@ export class GameEngine {
 
     const tick = () => {
       if (this.isDisposed) return;
+
+      // Skip all GPU & CPU simulation work while browser tab/app is hidden in the background
+      if (this.isTabHidden) {
+        this.loopTimerId = window.setTimeout(tick, 250);
+        return;
+      }
+
       const rawDelta = this.clock.getDelta();
       const dt = Math.min(rawDelta, 0.05);
       const time = this.clock.getElapsedTime();
 
+      if (this.gameState !== this.lastGameStateForLoop) {
+        this.lastGameStateForLoop = this.gameState;
+        this.hasRenderedPausedFrame = false;
+      }
+
+      // On PAUSED or GAME_OVER, keep a static rendered frame without burning CPU/GPU at 60Hz
+      if (this.gameState === 'PAUSED' || this.gameState === 'GAME_OVER') {
+        if (!this.hasRenderedPausedFrame) {
+          this.render();
+          this.hasRenderedPausedFrame = true;
+        }
+        this.pausedRenderAccum += dt;
+        this.loopTimerId = window.setTimeout(tick, 120);
+        return;
+      }
+
       this.update(dt, time);
       this.render();
 
-      // Adaptive FPS governor: automatically disable dynamic shadow pass on sustained low FPS (<41 FPS for 0.85s)
+      // Multi-stage Adaptive FPS governor for mobile, tablet, laptop & PC:
+      // Stage 1 (<42 FPS): disable dynamic shadows
+      // Stage 2 (<32 FPS): scale pixel ratio down to 0.85, shorten far plane & hide dust particles
       if (
         !this.isSoftwareGl &&
-        !this.autoDisabledShadows &&
         (this.gameState === 'PLAYING' || this.gameState === 'EXPLORING') &&
         rawDelta > 0 &&
         rawDelta < 0.25
       ) {
         const frameMs = rawDelta * 1000;
         this.avgFrameMs = this.avgFrameMs * 0.9 + frameMs * 0.1;
-        if (this.avgFrameMs > 24) {
+        if (this.avgFrameMs > 23.5) {
           this.lowFpsAccum += rawDelta;
-          if (this.lowFpsAccum >= 0.85) {
+          if (!this.autoDisabledShadows && this.lowFpsAccum >= 0.7) {
             this.autoDisabledShadows = true;
+            this.qualityTier = Math.max(this.qualityTier, 1) as 0 | 1 | 2;
             this.dirLight.castShadow = false;
             this.renderer.shadowMap.enabled = false;
+            this.lowFpsAccum = 0;
+          } else if (this.autoDisabledShadows && this.qualityTier < 2 && this.avgFrameMs > 30 && this.lowFpsAccum >= 1.1) {
+            this.qualityTier = 2;
+            if (this.currentPixelRatio > 0.85) {
+              this.currentPixelRatio = 0.85;
+              this.renderer.setPixelRatio(this.currentPixelRatio);
+            }
+            if (this.ambientParticles) {
+              this.ambientParticles.visible = false;
+            }
           }
         } else {
           this.lowFpsAccum = Math.max(0, this.lowFpsAccum - rawDelta * 0.5);
@@ -2035,7 +2147,13 @@ export class GameEngine {
     const isExploring = this.gameState === 'EXPLORING';
     const isMenuVista = this.gameState === 'MAIN_MENU';
     const isRunnerActive = !isExploring && !isMenuVista;
-    const desiredFar = isRunnerActive ? 180 : 360;
+    const desiredFar = isRunnerActive
+      ? this.qualityTier === 2
+        ? 140
+        : 180
+      : this.qualityTier === 2
+      ? 240
+      : 360;
     if (this.camera.far !== desiredFar) {
       this.camera.far = desiredFar;
       this.camera.updateProjectionMatrix();
@@ -2076,7 +2194,9 @@ export class GameEngine {
       }
     }
 
-    this.updateAmbientParticles(dt, time);
+    if (this.ambientParticles?.visible) {
+      this.updateAmbientParticles(dt, time);
+    }
 
     // Modulate torchFillLight intensity instead of toggling .visible to prevent shader recompilation hitches
     const needsTorchLight =
@@ -2899,6 +3019,13 @@ export class GameEngine {
       this.loopTimerId = null;
     }
     window.removeEventListener('resize', this.onWindowResize);
+    window.removeEventListener('orientationchange', this.onWindowResize);
+    window.visualViewport?.removeEventListener('resize', this.onWindowResize);
+    document.removeEventListener('visibilitychange', this.onVisibilityChange);
+    if (this.resizeObserver) {
+      this.resizeObserver.disconnect();
+      this.resizeObserver = null;
+    }
     SoundEffects.stopJungleAmbient();
     this.renderer.dispose();
     if (this.renderer.domElement && this.renderer.domElement.parentNode) {

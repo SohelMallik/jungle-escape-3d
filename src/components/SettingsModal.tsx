@@ -18,8 +18,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [confirmReset, setConfirmReset] = React.useState(false);
 
   return (
-    <div className="absolute inset-0 bg-slate-950/85 flex items-center justify-center p-4 md:p-6 z-40 animate-fade-in select-none">
-      <div className="bg-slate-900 border-2 border-amber-500/40 rounded-3xl max-w-md w-full flex flex-col shadow-2xl overflow-hidden">
+    <div className="absolute inset-0 bg-slate-950/85 flex items-center justify-center p-3 sm:p-4 md:p-6 z-40 animate-fade-in select-none">
+      <div className="bg-slate-900 border-2 border-amber-500/40 rounded-3xl max-w-md w-full max-h-full flex flex-col shadow-2xl overflow-y-auto">
         {/* Header */}
         <div className="p-5 border-b border-slate-800 flex items-center justify-between">
           <div className="flex items-center gap-3">

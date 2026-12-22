@@ -48,7 +48,7 @@ export class ErrorBoundaryHealer extends Component<Props, State> {
   public render() {
     if (this.state.hasError) {
       return (
-        <div className="w-screen h-screen bg-slate-950 flex items-center justify-center p-6 text-center select-none">
+        <div className="fixed inset-0 w-full h-full bg-slate-950 flex items-center justify-center p-6 text-center select-none overflow-y-auto">
           <div className="bg-slate-900 border-2 border-emerald-500/40 rounded-3xl max-w-md w-full p-6 shadow-2xl flex flex-col items-center gap-4">
             <div className="w-12 h-12 rounded-2xl bg-emerald-500/20 border border-emerald-500/40 flex items-center justify-center text-emerald-400">
               <ShieldCheck size={24} />

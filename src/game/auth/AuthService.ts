@@ -124,18 +124,30 @@ class AuthServiceClient {
     return data;
   }
 
+  private syncTimer: number | null = null;
+  private pendingSyncSave: SaveData | null = null;
+
   public async syncSaveData(saveData: SaveData): Promise<void> {
     if (!this.token) return;
-    try {
-      await fetch('/api/auth/sync', {
-        method: 'POST',
-        headers: this.getHeaders(),
-        credentials: 'include',
-        body: JSON.stringify({ saveData }),
-      });
-    } catch {
-      // background sync failure is non-blocking
-    }
+    this.pendingSyncSave = saveData;
+    if (this.syncTimer !== null) return;
+
+    this.syncTimer = window.setTimeout(async () => {
+      this.syncTimer = null;
+      const latest = this.pendingSyncSave;
+      this.pendingSyncSave = null;
+      if (!latest || !this.token) return;
+      try {
+        await fetch('/api/auth/sync', {
+          method: 'POST',
+          headers: this.getHeaders(),
+          credentials: 'include',
+          body: JSON.stringify({ saveData: latest }),
+        });
+      } catch {
+        // background sync failure is non-blocking
+      }
+    }, 2500);
   }
 
   public async logout(): Promise<void> {

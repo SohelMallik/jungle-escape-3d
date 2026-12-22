@@ -128,14 +128,18 @@ export default function App() {
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
   const orbitDragRef = useRef<{
     active: boolean;
+    pointerId: number | null;
     button: number;
+    isTouch: boolean;
     startX: number;
     startY: number;
     lastX: number;
     lastY: number;
   }>({
     active: false,
+    pointerId: null,
     button: 0,
+    isTouch: false,
     startX: 0,
     startY: 0,
     lastX: 0,
@@ -438,15 +442,19 @@ export default function App() {
     };
   }, [gameState, isShopOpen, isCharSelectOpen, isRouteSelectOpen, isSettingsOpen, isDocsOpen, isAuthOpen]);
 
-  // Pointer Drag Orbit Camera + Click Attack / Right-Click Block in Battle World
+  // Pointer Drag Screen Steering & Orbit Camera + Click Attack / Right-Click Block in Battle World
   const handlePointerDown = (e: React.PointerEvent) => {
     if (gameState !== 'EXPLORING') return;
+    if ((e.target as HTMLElement | null)?.closest('button, input, textarea, select')) return;
+    if (orbitDragRef.current.active) return;
     if (e.button === 2) {
       engineRef.current?.setExploreBlocking(true);
     }
     orbitDragRef.current = {
       active: true,
+      pointerId: e.pointerId,
       button: e.button,
+      isTouch: e.pointerType === 'touch',
       startX: e.clientX,
       startY: e.clientY,
       lastX: e.clientX,
@@ -455,19 +463,28 @@ export default function App() {
   };
 
   const handlePointerMove = (e: React.PointerEvent) => {
-    if (gameState !== 'EXPLORING' || !orbitDragRef.current.active || !engineRef.current) return;
-    const dx = e.clientX - orbitDragRef.current.lastX;
-    const dy = e.clientY - orbitDragRef.current.lastY;
+    if (
+      gameState !== 'EXPLORING' ||
+      !orbitDragRef.current.active ||
+      orbitDragRef.current.pointerId !== e.pointerId ||
+      !engineRef.current
+    ) {
+      return;
+    }
+    const mult = orbitDragRef.current.isTouch ? 1.55 : 1.0;
+    const dx = (e.clientX - orbitDragRef.current.lastX) * mult;
+    const dy = (e.clientY - orbitDragRef.current.lastY) * mult;
     orbitDragRef.current.lastX = e.clientX;
     orbitDragRef.current.lastY = e.clientY;
     engineRef.current.orbitExploreCamera(dx, dy);
   };
 
   const handlePointerUp = (e: React.PointerEvent) => {
-    if (gameState === 'EXPLORING' && orbitDragRef.current.active) {
+    if (!orbitDragRef.current.active || orbitDragRef.current.pointerId !== e.pointerId) return;
+    if (gameState === 'EXPLORING') {
       if (orbitDragRef.current.button === 2 || e.button === 2) {
         engineRef.current?.setExploreBlocking(false);
-      } else if (orbitDragRef.current.button === 0) {
+      } else if (orbitDragRef.current.button === 0 && !orbitDragRef.current.isTouch) {
         const moved = Math.hypot(
           e.clientX - orbitDragRef.current.startX,
           e.clientY - orbitDragRef.current.startY
@@ -478,11 +495,14 @@ export default function App() {
       }
     }
     orbitDragRef.current.active = false;
+    orbitDragRef.current.pointerId = null;
   };
 
   // Touch Gesture Listeners (Swipe Detection for Runner Mode)
   const handleTouchStart = (e: React.TouchEvent) => {
     if (gameState !== 'PLAYING') return;
+    if ((e.target as HTMLElement | null)?.closest('button, input, textarea, select')) return;
+    if (e.touches.length !== 1) return;
     const touch = e.touches[0];
     touchStartRef.current = { x: touch.clientX, y: touch.clientY };
   };
@@ -652,7 +672,7 @@ export default function App() {
 
   return (
     <div
-      className="relative w-screen h-screen overflow-hidden bg-slate-950 font-sans select-none touch-none"
+      className="fixed inset-0 w-full h-full overflow-hidden bg-slate-950 font-sans select-none touch-none"
       onTouchStart={handleTouchStart}
       onTouchEnd={handleTouchEnd}
       onPointerDown={handlePointerDown}
@@ -705,6 +725,7 @@ export default function App() {
           onCycleTimeOfDay={handleCycleTimeOfDay}
           onCycleWeather={handleCycleWeather}
           onToggleSprint={() => engineRef.current?.toggleExploreSprint()}
+          onSetSprintMode={(sprinting) => engineRef.current?.setExploreSprintMode(sprinting)}
           onInteract={() => engineRef.current?.triggerExploreInteract()}
           onJump={() => engineRef.current?.exploreJump()}
           onAttack={(isSpecial) => engineRef.current?.triggerExploreAttack(Boolean(isSpecial))}
