@@ -170,7 +170,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         </div>
 
         {/* Body */}
-        <div className="p-5 overflow-y-auto flex flex-col gap-4">
+        <div className="p-5 overflow-y-auto touch-pan-y overscroll-contain flex flex-col gap-4">
           {currentUser ? (
             /* Signed-in Profile View */
             <div className="flex flex-col gap-4">

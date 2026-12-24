@@ -268,13 +268,22 @@ export interface CharacterModelInstance {
   head: THREE.Group;
   shieldMesh: THREE.Mesh;
   shadowMesh: THREE.Mesh;
-  animateRun: (time: number, speedRatio: number, isJumping: boolean, isSliding: boolean) => void;
+  animateRun: (
+    time: number,
+    speedRatio: number,
+    isJumping: boolean,
+    isSliding: boolean,
+    verticalVel?: number,
+    landingFactor?: number,
+    isSwimming?: boolean
+  ) => void;
   animateLocomotion: (
     time: number,
     mode: 'IDLE' | 'WALK' | 'RUN',
     speedRatio: number,
     isJumping: boolean,
-    landingFactor: number
+    landingFactor: number,
+    verticalVel?: number
   ) => void;
   setShieldActive: (active: boolean) => void;
   setCombatGearVisible: (visible: boolean) => void;
@@ -1071,6 +1080,32 @@ export function buildCharacterModel(charDef: CharacterDef): CharacterModelInstan
   shadowMesh.position.y = 0.025;
   group.add(shadowMesh);
 
+  // 5b. Expanding Cyan Water Swim Ripple Rings (Visible only while swimming on Water Route)
+  const swimRippleGroup = new THREE.Group();
+  swimRippleGroup.visible = false;
+  const swimRippleMat1 = new THREE.MeshBasicMaterial({
+    color: 0xe0f2fe,
+    transparent: true,
+    opacity: 0.72,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  const swimRippleMat2 = new THREE.MeshBasicMaterial({
+    color: 0x22d3ee,
+    transparent: true,
+    opacity: 0.52,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  const swimRingGeo = new THREE.RingGeometry(0.45, 0.62, 24);
+  swimRingGeo.rotateX(-Math.PI / 2);
+  const swimRipple1 = new THREE.Mesh(swimRingGeo, swimRippleMat1);
+  swimRipple1.position.y = 0.14;
+  const swimRipple2 = new THREE.Mesh(swimRingGeo, swimRippleMat2);
+  swimRipple2.position.y = 0.13;
+  swimRippleGroup.add(swimRipple1, swimRipple2);
+  group.add(swimRippleGroup);
+
   // 6. Shield Energy Bubble
   const shieldGeo = new THREE.SphereGeometry(1.22, 24, 24);
   const shieldMat = new THREE.MeshStandardMaterial({
@@ -1240,7 +1275,52 @@ export function buildCharacterModel(charDef: CharacterDef): CharacterModelInstan
     shadowMesh.position.y = 0.025;
   };
 
-  const animateRun = (time: number, speedRatio: number, isJumping: boolean, isSliding: boolean) => {
+  const applyRealisticJumpPose = (verticalVel: number, speedRatio: number) => {
+    // Normalize vertical velocity: >0 rising takeoff, ~0 apex hangtime, <0 landing brace
+    const vNorm = Math.max(-1, Math.min(1, verticalVel / 9.5));
+    const rise = Math.max(0, vNorm); // 0..1 ascending
+    const fall = Math.max(0, -vNorm); // 0..1 descending
+    const tuck = 1 - Math.abs(vNorm); // 1 near apex
+
+    torso.position.y = 0.98 + rise * 0.06 - fall * 0.03;
+    torso.rotation.x = 0.16 + rise * 0.14 + tuck * 0.08 - fall * 0.14;
+    torso.rotation.y = -0.14 * rise + 0.05 * fall;
+    torso.rotation.z = -0.04 * tuck;
+    head.rotation.x = -0.12 - rise * 0.1 + fall * 0.16;
+    head.rotation.y = 0;
+
+    // Lead leg drives high on launch, holds tuck at apex, extends downward to brace landing
+    leftLeg.rotation.x = -0.95 * rise - 0.85 * tuck - 0.32 * fall;
+    leftKnee.rotation.x = 1.45 * rise + 1.5 * tuck + 0.42 * fall;
+    leftLeg.rotation.z = 0.08 + fall * 0.05;
+
+    // Trail leg pushes off straight on takeoff, bends into mid-air tuck, prepares landing
+    rightLeg.rotation.x = 0.58 * rise - 0.45 * tuck - 0.18 * fall;
+    rightKnee.rotation.x = 0.32 * rise + 1.38 * tuck + 0.36 * fall;
+    rightLeg.rotation.z = -0.08 - fall * 0.05;
+
+    // Athletic arms drive upward at takeoff, balance wide at apex/descent
+    leftArm.rotation.x = -1.48 * rise - 0.9 * tuck - 0.55 * fall;
+    leftElbow.rotation.x = -0.55 * rise - 0.75 * tuck - 0.45 * fall;
+    leftArm.rotation.z = 0.14 + tuck * 0.32 + fall * 0.48;
+
+    rightArm.rotation.x = -0.35 * rise - 0.85 * tuck - 0.48 * fall;
+    rightElbow.rotation.x = -1.15 * rise - 0.78 * tuck - 0.48 * fall;
+    rightArm.rotation.z = -0.16 - tuck * 0.32 - fall * 0.48;
+
+    const shadowScale = Math.max(0.45, Math.min(0.95, 0.72 - tuck * 0.22 + fall * 0.16 - Math.min(0.08, speedRatio * 0.02)));
+    shadowMesh.scale.set(shadowScale, shadowScale, shadowScale);
+  };
+
+  const animateRun = (
+    time: number,
+    speedRatio: number,
+    isJumping: boolean,
+    isSliding: boolean,
+    verticalVel: number = 0,
+    landingFactor: number = 0,
+    isSwimming: boolean = false
+  ) => {
     if (coinCollectFlash > 0) {
       coinCollectFlash = Math.max(0, coinCollectFlash - 0.07);
     }
@@ -1258,89 +1338,133 @@ export function buildCharacterModel(charDef: CharacterDef): CharacterModelInstan
       rasenganShellMat.emissiveIntensity = 1.4 + coinCollectFlash * 1.8;
     }
 
-    // Animate flowing black headband ribbon tails in the wind
+    // Animate flowing black headband ribbon tails dynamically with speed & jump arc
     if (leftRibbonTail && rightRibbonTail) {
-      const windWave = Math.sin(time * 16 * Math.max(0.6, speedRatio));
-      leftRibbonTail.rotation.x = 0.22 + windWave * 0.24;
-      leftRibbonTail.rotation.y = 0.26 + Math.cos(time * 12) * 0.15;
-      rightRibbonTail.rotation.x = -0.05 - windWave * 0.24;
-      rightRibbonTail.rotation.y = -0.24 - Math.sin(time * 12) * 0.15;
+      const windWave = Math.sin(time * 17 * Math.max(0.6, speedRatio));
+      const jumpLift = isJumping ? -Math.max(-0.35, Math.min(0.35, verticalVel * 0.04)) : 0;
+      leftRibbonTail.rotation.x = 0.26 + windWave * 0.25 + jumpLift;
+      leftRibbonTail.rotation.y = 0.26 + Math.cos(time * 13) * 0.16;
+      rightRibbonTail.rotation.x = -0.02 - windWave * 0.25 + jumpLift;
+      rightRibbonTail.rotation.y = -0.24 - Math.sin(time * 13) * 0.16;
+    }
+
+    // Toggle expanding water ripple rings only while actively swimming
+    swimRippleGroup.visible = isSwimming && !isJumping;
+    if (swimRippleGroup.visible) {
+      const r1 = (time * 1.7) % 1;
+      const r2 = (time * 1.7 + 0.5) % 1;
+      swimRipple1.scale.setScalar(0.85 + r1 * 1.45);
+      swimRippleMat1.opacity = (1 - r1) * 0.72;
+      swimRipple2.scale.setScalar(0.85 + r2 * 1.65);
+      swimRippleMat2.opacity = (1 - r2) * 0.55;
+    }
+
+    if (isSwimming && !isJumping) {
+      // Realistic Prone Freestyle / Dive Swimming Biomechanics
+      const strokeFreq = time * 8.2 * Math.max(0.65, speedRatio);
+      const diveDepth = isSliding ? 0.3 : 0;
+      const buoyBob = Math.sin(strokeFreq * 2) * 0.06;
+
+      torso.position.y = 0.58 + buoyBob - diveDepth;
+      torso.rotation.x = isSliding ? 1.42 : 1.18;
+      torso.rotation.y = Math.sin(strokeFreq) * 0.16;
+      torso.rotation.z = Math.sin(strokeFreq) * 0.22;
+
+      head.rotation.x = isSliding ? -0.95 : -0.82;
+      head.rotation.y = Math.sin(strokeFreq) * -0.18;
+
+      // Alternating windmill freestyle arm strokes pulling through water
+      const lStroke = strokeFreq;
+      const rStroke = strokeFreq + Math.PI;
+      leftArm.rotation.x = lStroke * -1.0;
+      leftArm.rotation.z = 0.32 + Math.max(0, Math.sin(lStroke)) * 0.25;
+      leftElbow.rotation.x = -0.35 - Math.max(0, Math.cos(lStroke)) * 0.75;
+
+      rightArm.rotation.x = rStroke * -1.0;
+      rightArm.rotation.z = -0.32 - Math.max(0, Math.sin(rStroke)) * 0.25;
+      rightElbow.rotation.x = -0.35 - Math.max(0, Math.cos(rStroke)) * 0.75;
+
+      // Rapid trailing flutter kicks in water
+      const kick = Math.sin(strokeFreq * 2.4);
+      leftLeg.rotation.x = 1.25 + kick * 0.28;
+      leftKnee.rotation.x = Math.max(0.08, -kick * 0.35);
+      rightLeg.rotation.x = 1.25 - kick * 0.28;
+      rightKnee.rotation.x = Math.max(0.08, kick * 0.35);
+      leftLeg.rotation.z = 0.05;
+      rightLeg.rotation.z = -0.05;
+
+      shadowMesh.scale.set(1.15, 1.35, 1.0);
+      return;
     }
 
     if (isSliding) {
       // Realistic baseball/parkour slide: torso leans back low, lead leg extended, trailing knee tucked
-      torso.position.y = 0.48;
-      torso.rotation.x = -0.82;
-      torso.rotation.y = 0.18;
-      head.rotation.x = 0.55;
-      leftLeg.rotation.x = -1.25;
-      leftKnee.rotation.x = 0.2;
-      rightLeg.rotation.x = -0.65;
-      rightKnee.rotation.x = 1.45;
+      torso.position.y = 0.46;
+      torso.rotation.x = -0.84;
+      torso.rotation.y = 0.2;
+      torso.rotation.z = -0.06;
+      head.rotation.x = 0.58;
+      head.rotation.y = -0.14;
+      leftLeg.rotation.x = -1.28;
+      leftKnee.rotation.x = 0.16;
+      rightLeg.rotation.x = -0.62;
+      rightKnee.rotation.x = 1.48;
       leftLeg.rotation.z = 0;
       rightLeg.rotation.z = 0;
-      leftArm.rotation.x = -0.9;
-      leftElbow.rotation.x = -0.85;
-      rightArm.rotation.x = 0.55;
-      rightElbow.rotation.x = -0.9;
+      leftArm.rotation.x = -0.92;
+      leftElbow.rotation.x = -0.88;
+      leftArm.rotation.z = 0.24;
+      rightArm.rotation.x = 0.58;
+      rightElbow.rotation.x = -0.82;
+      rightArm.rotation.z = -0.28;
       shadowMesh.scale.set(1.45, 1.45, 1.45);
       return;
     }
 
     if (isJumping) {
-      // Heroic 3D Rasengan mid-air leap with tucked knees & dynamic arm extension
-      torso.position.y = 0.98;
-      torso.rotation.x = 0.24;
-      torso.rotation.y = -0.18;
-      head.rotation.x = -0.14;
-      leftLeg.rotation.x = -0.85;
-      leftKnee.rotation.x = 1.35;
-      rightLeg.rotation.x = 0.45;
-      rightKnee.rotation.x = 0.85;
-      leftLeg.rotation.z = 0.12;
-      rightLeg.rotation.z = -0.12;
-      leftArm.rotation.x = -1.35;
-      leftElbow.rotation.x = -0.45;
-      leftArm.rotation.z = 0.22;
-      rightArm.rotation.x = -0.55;
-      rightElbow.rotation.x = -1.05;
-      rightArm.rotation.z = -0.32;
-      shadowMesh.scale.set(0.55, 0.55, 0.55);
+      applyRealisticJumpPose(verticalVel, speedRatio);
       return;
     }
 
-    // Lifelike Human Sprint Biomechanics
-    const runFreq = time * 13.5 * Math.max(0.25, speedRatio);
+    // Lifelike Human Sprint Biomechanics: asymmetric stride, knee drive, heel kick, counter-twist & landing flex
+    const landSquash = Math.max(0, Math.min(1, landingFactor));
+    const runFreq = time * 14.0 * Math.max(0.28, speedRatio);
     const stride = Math.sin(runFreq);
     const strideCos = Math.cos(runFreq);
+    const doubleWave = Math.abs(stride);
 
-    // Subtle vertical spring bounce (2 peaks per cycle) & athletic sprinter lean
-    torso.position.y = 0.98 + Math.abs(Math.sin(runFreq)) * 0.095;
-    torso.rotation.x = 0.24 + Math.min(0.16, speedRatio * 0.09);
-    torso.rotation.y = stride * 0.16;
-    // Head stays level looking down the route ahead
-    head.rotation.x = -0.2;
-    head.rotation.y = -stride * 0.1;
+    // Double-peak athletic vertical bounce + deep shock absorption on jump touchdown
+    torso.position.y = 0.96 + doubleWave * 0.115 - landSquash * 0.19;
+    torso.rotation.x = 0.26 + Math.min(0.18, speedRatio * 0.09) + landSquash * 0.18;
+    // Counter-rotating ribcage + natural subtle hip/shoulder lateral roll
+    torso.rotation.y = stride * 0.2;
+    torso.rotation.z = stride * 0.065;
+    // Head stays counter-stabilized looking straight down the route
+    head.rotation.x = -0.22 - landSquash * 0.08;
+    head.rotation.y = -stride * 0.14;
 
-    // Legs: hip swings forward (-X) and back (+X); athletic heel-kick & knee lift
-    leftLeg.rotation.x = -stride * 0.92;
-    rightLeg.rotation.x = stride * 0.92;
-    leftKnee.rotation.x = Math.max(0.08, (strideCos * 0.5 + 0.5) * 1.35);
-    rightKnee.rotation.x = Math.max(0.08, (-strideCos * 0.5 + 0.5) * 1.35);
-    leftLeg.rotation.z = 0;
-    rightLeg.rotation.z = 0;
+    // Legs: snappy forward knee lift, full rear push-off extension, athletic heel-kick curl
+    const leftForward = Math.max(0, -stride);
+    const rightForward = Math.max(0, stride);
+    leftLeg.rotation.x = -stride * 1.02 - leftForward * 0.14 - landSquash * 0.28;
+    rightLeg.rotation.x = stride * 1.02 - rightForward * 0.14 - landSquash * 0.28;
+    leftKnee.rotation.x = Math.max(0.1, (strideCos * 0.5 + 0.5) * 1.48) + landSquash * 0.58;
+    rightKnee.rotation.x = Math.max(0.1, (-strideCos * 0.5 + 0.5) * 1.48) + landSquash * 0.58;
+    leftLeg.rotation.z = 0.03;
+    rightLeg.rotation.z = -0.03;
 
-    // Arms: opposite phase to legs with natural bent elbows pumping like a real sprinter
+    // Arms: real opposite-phase sprinter drive with elbows pumping slightly inward across chest
     const coinReachBoost = coinCollectFlash * -0.75;
-    leftArm.rotation.x = stride * 0.78 + coinReachBoost;
-    leftElbow.rotation.x = -1.15 + coinCollectFlash * 0.75 + Math.max(0, -stride) * 0.35;
-    leftArm.rotation.z = 0.1;
+    leftArm.rotation.x = stride * 0.92 + coinReachBoost;
+    leftElbow.rotation.x = -1.28 + coinCollectFlash * 0.7 + leftForward * 0.36;
+    leftArm.rotation.z = 0.14 - Math.max(0, stride) * 0.06;
 
-    rightArm.rotation.x = -stride * 0.65 - 0.18;
-    rightElbow.rotation.x = -1.25 + Math.max(0, stride) * 0.25;
-    rightArm.rotation.z = -0.18;
+    rightArm.rotation.x = -stride * 0.82 - 0.14;
+    rightElbow.rotation.x = -1.32 + rightForward * 0.26;
+    rightArm.rotation.z = -0.2 + Math.max(0, -stride) * 0.06;
 
-    shadowMesh.scale.set(1.0, 1.0, 1.0);
+    const runShadow = 0.92 + (1 - doubleWave) * 0.12 + landSquash * 0.2;
+    shadowMesh.scale.set(runShadow, runShadow, 1.0);
   };
 
   const animateLocomotion = (
@@ -1348,7 +1472,8 @@ export function buildCharacterModel(charDef: CharacterDef): CharacterModelInstan
     mode: 'IDLE' | 'WALK' | 'RUN',
     speedRatio: number,
     isJumping: boolean,
-    landingFactor: number
+    landingFactor: number,
+    verticalVel: number = 0
   ) => {
     if (coinCollectFlash > 0) {
       coinCollectFlash = Math.max(0, coinCollectFlash - 0.07);
@@ -1366,118 +1491,110 @@ export function buildCharacterModel(charDef: CharacterDef): CharacterModelInstan
     }
 
     if (leftRibbonTail && rightRibbonTail) {
-      const breeze = Math.sin(time * (mode === 'IDLE' ? 4.5 : mode === 'WALK' ? 9.0 : 15.5));
-      const amp = mode === 'IDLE' ? 0.1 : mode === 'WALK' ? 0.16 : 0.24;
-      leftRibbonTail.rotation.x = 0.14 + breeze * amp;
-      leftRibbonTail.rotation.y = 0.24 + Math.cos(time * 6) * 0.1;
-      rightRibbonTail.rotation.x = -0.04 - breeze * amp;
-      rightRibbonTail.rotation.y = -0.22 - Math.sin(time * 6) * 0.1;
+      const breeze = Math.sin(time * (mode === 'IDLE' ? 4.5 : mode === 'WALK' ? 9.5 : 16.5));
+      const amp = mode === 'IDLE' ? 0.1 : mode === 'WALK' ? 0.17 : 0.26;
+      const jumpLift = isJumping ? -Math.max(-0.35, Math.min(0.35, verticalVel * 0.04)) : 0;
+      leftRibbonTail.rotation.x = 0.14 + breeze * amp + jumpLift;
+      leftRibbonTail.rotation.y = 0.24 + Math.cos(time * 6) * 0.11;
+      rightRibbonTail.rotation.x = -0.04 - breeze * amp + jumpLift;
+      rightRibbonTail.rotation.y = -0.22 - Math.sin(time * 6) * 0.11;
     }
 
     if (isJumping) {
-      torso.position.y = 0.98;
-      torso.rotation.x = 0.22;
-      torso.rotation.y = -0.14;
-      head.rotation.x = -0.12;
-      head.rotation.y = 0;
-      leftLeg.rotation.x = -0.8;
-      leftKnee.rotation.x = 1.3;
-      rightLeg.rotation.x = 0.42;
-      rightKnee.rotation.x = 0.82;
-      leftLeg.rotation.z = 0.1;
-      rightLeg.rotation.z = -0.1;
-      leftArm.rotation.x = -1.25;
-      leftElbow.rotation.x = -0.45;
-      leftArm.rotation.z = 0.22;
-      rightArm.rotation.x = -0.5;
-      rightElbow.rotation.x = -1.0;
-      rightArm.rotation.z = -0.28;
-      shadowMesh.scale.set(0.6, 0.6, 0.6);
+      applyRealisticJumpPose(verticalVel, speedRatio);
       return;
     }
 
     const landSquash = Math.max(0, Math.min(1, landingFactor));
 
     if (mode === 'IDLE') {
-      // Natural lifelike breathing & alert stance
+      // Natural lifelike breathing, subtle weight shift & alert athletic stance
       const breath = Math.sin(time * 2.4);
-      torso.position.y = 0.96 + breath * 0.018 - landSquash * 0.18;
-      torso.rotation.x = 0.03 + landSquash * 0.22;
-      torso.rotation.y = Math.sin(time * 0.9) * 0.04;
-      head.rotation.x = -0.02 + breath * 0.02;
-      head.rotation.y = Math.sin(time * 0.75) * 0.14;
+      const shift = Math.sin(time * 0.85);
+      torso.position.y = 0.96 + breath * 0.018 - landSquash * 0.2;
+      torso.rotation.x = 0.03 + landSquash * 0.24;
+      torso.rotation.y = shift * 0.05;
+      torso.rotation.z = shift * 0.025;
+      head.rotation.x = -0.02 + breath * 0.025;
+      head.rotation.y = Math.sin(time * 0.72) * 0.14;
 
-      leftLeg.rotation.x = -landSquash * 0.35;
-      rightLeg.rotation.x = -landSquash * 0.35;
-      leftKnee.rotation.x = 0.06 + landSquash * 0.75;
-      rightKnee.rotation.x = 0.06 + landSquash * 0.75;
-      leftLeg.rotation.z = 0.03;
-      rightLeg.rotation.z = -0.03;
+      leftLeg.rotation.x = -landSquash * 0.38;
+      rightLeg.rotation.x = -landSquash * 0.38;
+      leftKnee.rotation.x = 0.08 + landSquash * 0.82;
+      rightKnee.rotation.x = 0.08 + landSquash * 0.82;
+      leftLeg.rotation.z = 0.04;
+      rightLeg.rotation.z = -0.04;
 
-      leftArm.rotation.x = 0.04 + breath * 0.04;
-      leftElbow.rotation.x = -0.28 - landSquash * 0.35;
-      leftArm.rotation.z = 0.08;
-      rightArm.rotation.x = -0.05 - breath * 0.04;
-      rightElbow.rotation.x = -0.35 - landSquash * 0.35;
-      rightArm.rotation.z = -0.08;
-      shadowMesh.scale.set(1.0 + landSquash * 0.18, 1.0 + landSquash * 0.18, 1.0);
+      leftArm.rotation.x = 0.05 + breath * 0.04;
+      leftElbow.rotation.x = -0.32 - landSquash * 0.35;
+      leftArm.rotation.z = 0.09;
+      rightArm.rotation.x = -0.06 - breath * 0.04;
+      rightElbow.rotation.x = -0.38 - landSquash * 0.35;
+      rightArm.rotation.z = -0.09;
+      shadowMesh.scale.set(1.0 + landSquash * 0.2, 1.0 + landSquash * 0.2, 1.0);
       return;
     }
 
     if (mode === 'WALK') {
-      // Smooth natural human walking gait
-      const walkFreq = time * 7.6 * Math.max(0.6, speedRatio);
+      // Smooth natural human walking gait with hip/shoulder counter-roll
+      const walkFreq = time * 8.0 * Math.max(0.6, speedRatio);
       const stride = Math.sin(walkFreq);
       const strideCos = Math.cos(walkFreq);
 
-      torso.position.y = 0.96 + Math.abs(stride) * 0.038 - landSquash * 0.15;
-      torso.rotation.x = 0.08 + landSquash * 0.16;
-      torso.rotation.y = stride * 0.08;
-      head.rotation.x = -0.05;
-      head.rotation.y = -stride * 0.05;
+      torso.position.y = 0.96 + Math.abs(stride) * 0.045 - landSquash * 0.16;
+      torso.rotation.x = 0.09 + landSquash * 0.18;
+      torso.rotation.y = stride * 0.11;
+      torso.rotation.z = stride * 0.035;
+      head.rotation.x = -0.06;
+      head.rotation.y = -stride * 0.07;
 
-      leftLeg.rotation.x = -stride * 0.48;
-      rightLeg.rotation.x = stride * 0.48;
-      leftKnee.rotation.x = Math.max(0.05, (strideCos * 0.5 + 0.5) * 0.72) + landSquash * 0.4;
-      rightKnee.rotation.x = Math.max(0.05, (-strideCos * 0.5 + 0.5) * 0.72) + landSquash * 0.4;
-      leftLeg.rotation.z = 0;
-      rightLeg.rotation.z = 0;
+      leftLeg.rotation.x = -stride * 0.54;
+      rightLeg.rotation.x = stride * 0.54;
+      leftKnee.rotation.x = Math.max(0.06, (strideCos * 0.5 + 0.5) * 0.82) + landSquash * 0.45;
+      rightKnee.rotation.x = Math.max(0.06, (-strideCos * 0.5 + 0.5) * 0.82) + landSquash * 0.45;
+      leftLeg.rotation.z = 0.02;
+      rightLeg.rotation.z = -0.02;
 
-      leftArm.rotation.x = stride * 0.42;
-      leftElbow.rotation.x = -0.45 + Math.max(0, -stride) * 0.25;
-      leftArm.rotation.z = 0.08;
-      rightArm.rotation.x = -stride * 0.42;
-      rightElbow.rotation.x = -0.5 + Math.max(0, stride) * 0.25;
-      rightArm.rotation.z = -0.08;
-      shadowMesh.scale.set(1.0, 1.0, 1.0);
+      leftArm.rotation.x = stride * 0.48;
+      leftElbow.rotation.x = -0.52 + Math.max(0, -stride) * 0.28;
+      leftArm.rotation.z = 0.09;
+      rightArm.rotation.x = -stride * 0.48;
+      rightElbow.rotation.x = -0.56 + Math.max(0, stride) * 0.28;
+      rightArm.rotation.z = -0.09;
+      shadowMesh.scale.set(1.0 + landSquash * 0.14, 1.0 + landSquash * 0.14, 1.0);
       return;
     }
 
-    // Athletic Sprinting / Running gait with landing shock absorption
-    const runFreq = time * 13.0 * Math.max(0.65, speedRatio);
+    // Athletic Sprinting / Running gait with full biomechanics & landing shock absorption
+    const runFreq = time * 13.6 * Math.max(0.65, speedRatio);
     const stride = Math.sin(runFreq);
     const strideCos = Math.cos(runFreq);
+    const doubleWave = Math.abs(stride);
+    const leftForward = Math.max(0, -stride);
+    const rightForward = Math.max(0, stride);
 
-    torso.position.y = 0.98 + Math.abs(stride) * 0.08 - landSquash * 0.16;
-    torso.rotation.x = 0.2 + Math.min(0.12, speedRatio * 0.07) + landSquash * 0.14;
-    torso.rotation.y = stride * 0.14;
-    head.rotation.x = -0.15;
-    head.rotation.y = -stride * 0.08;
+    torso.position.y = 0.96 + doubleWave * 0.105 - landSquash * 0.18;
+    torso.rotation.x = 0.24 + Math.min(0.14, speedRatio * 0.08) + landSquash * 0.16;
+    torso.rotation.y = stride * 0.18;
+    torso.rotation.z = stride * 0.06;
+    head.rotation.x = -0.18;
+    head.rotation.y = -stride * 0.12;
 
-    leftLeg.rotation.x = -stride * 0.84;
-    rightLeg.rotation.x = stride * 0.84;
-    leftKnee.rotation.x = Math.max(0.08, (strideCos * 0.5 + 0.5) * 1.32) + landSquash * 0.35;
-    rightKnee.rotation.x = Math.max(0.08, (-strideCos * 0.5 + 0.5) * 1.32) + landSquash * 0.35;
-    leftLeg.rotation.z = 0;
-    rightLeg.rotation.z = 0;
+    leftLeg.rotation.x = -stride * 0.96 - leftForward * 0.12 - landSquash * 0.24;
+    rightLeg.rotation.x = stride * 0.96 - rightForward * 0.12 - landSquash * 0.24;
+    leftKnee.rotation.x = Math.max(0.08, (strideCos * 0.5 + 0.5) * 1.44) + landSquash * 0.48;
+    rightKnee.rotation.x = Math.max(0.08, (-strideCos * 0.5 + 0.5) * 1.44) + landSquash * 0.48;
+    leftLeg.rotation.z = 0.025;
+    rightLeg.rotation.z = -0.025;
 
-    leftArm.rotation.x = stride * 0.78 + coinCollectFlash * -0.6;
-    leftElbow.rotation.x = -1.12 + Math.max(0, -stride) * 0.32;
-    leftArm.rotation.z = 0.1;
-    rightArm.rotation.x = -stride * 0.68 - 0.15;
-    rightElbow.rotation.x = -1.2 + Math.max(0, stride) * 0.24;
-    rightArm.rotation.z = -0.16;
-    shadowMesh.scale.set(1.0 + landSquash * 0.15, 1.0 + landSquash * 0.15, 1.0);
+    leftArm.rotation.x = stride * 0.88 + coinCollectFlash * -0.6;
+    leftElbow.rotation.x = -1.24 + leftForward * 0.34;
+    leftArm.rotation.z = 0.12;
+    rightArm.rotation.x = -stride * 0.78 - 0.14;
+    rightElbow.rotation.x = -1.28 + rightForward * 0.24;
+    rightArm.rotation.z = -0.18;
+    const runShadow = 0.92 + (1 - doubleWave) * 0.1 + landSquash * 0.18;
+    shadowMesh.scale.set(runShadow, runShadow, 1.0);
   };
 
   const animateCombatLayer = (time: number) => {
@@ -1492,60 +1609,169 @@ export function buildCharacterModel(charDef: CharacterDef): CharacterModelInstan
     if (attackTimer > 0) {
       attackTimer = Math.max(0, attackTimer - dt);
       const progress = 1.0 - attackTimer / attackDuration;
-      const swing = Math.sin(progress * Math.PI);
+
+      // Smooth anticipation -> explosive snap -> controlled follow-through curve
+      const easeOutCubic = (t: number) => 1 - Math.pow(1 - t, 3);
+      const easeInOut = (t: number) => (t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2);
 
       if (attackIsSpecial) {
-        torso.rotation.y = progress * Math.PI * 2;
-        torso.rotation.x += 0.26 * swing;
-        rightArm.rotation.x = -1.35;
-        rightArm.rotation.z = -1.15;
-        rightElbow.rotation.x = -0.22;
-        leftArm.rotation.x = -0.75;
-        leftArm.rotation.z = 0.85;
+        // 360° Whirlwind Power Slash: crouch coil (0-0.18), high-speed spin (0.18-0.82), landing settle
+        const spinP = Math.max(0, Math.min(1, (progress - 0.14) / 0.72));
+        const coil = progress < 0.14 ? easeInOut(progress / 0.14) : 1 - easeOutCubic(Math.min(1, (progress - 0.14) / 0.3));
+        const activeArc = Math.sin(spinP * Math.PI);
+
+        torso.position.y = 0.96 - coil * 0.16 + Math.sin(spinP * Math.PI) * 0.12;
+        torso.rotation.y = easeInOut(spinP) * Math.PI * 2;
+        torso.rotation.x = 0.28 * activeArc + coil * 0.22;
+        torso.rotation.z = 0.12 * activeArc;
+        head.rotation.x = -0.18;
+
+        leftLeg.rotation.x = -0.45 * activeArc;
+        leftKnee.rotation.x = 0.75 * activeArc;
+        rightLeg.rotation.x = 0.38 * activeArc;
+        rightKnee.rotation.x = 0.55 * activeArc;
+
+        rightArm.rotation.x = -1.45;
+        rightArm.rotation.z = -1.32;
+        rightElbow.rotation.x = -0.18;
+        leftArm.rotation.x = -0.82;
+        leftArm.rotation.z = 1.05;
+        leftElbow.rotation.x = -0.35;
+
+        bladeMat.emissive.setHex(0xf59e0b);
+        bladeMat.emissiveIntensity = 0.95;
 
         slashArcMesh.visible = true;
-        slashArcMesh.rotation.set(Math.PI / 2, progress * Math.PI * 2.2, 0);
-        slashArcMesh.scale.setScalar(1.35 + progress * 0.55);
+        slashArcMesh.rotation.set(Math.PI / 2, spinP * Math.PI * 2.4, 0);
+        slashArcMesh.scale.setScalar(1.35 + spinP * 0.75);
         slashArcMat.color.setHex(0xf59e0b);
-        slashArcMat.opacity = (1 - progress) * 0.88;
+        slashArcMat.opacity = (1 - spinP) * 0.92;
 
         whirlRingMesh.visible = true;
-        whirlRingMesh.scale.setScalar(0.8 + progress * 2.6);
-        whirlRingMat.opacity = (1 - progress) * 0.8;
-      } else {
-        const dir = attackComboStep % 2 === 1 ? 1 : -1;
-        torso.rotation.y = dir * (0.55 - progress * 1.15);
-        torso.rotation.x += 0.24 * swing;
-        rightArm.rotation.x = -1.75 + progress * 2.05;
-        rightArm.rotation.z = dir * (-0.85 + progress * 1.45);
-        rightElbow.rotation.x = -0.35 - swing * 0.35;
-        leftArm.rotation.x = 0.35;
-        leftArm.rotation.z = 0.32;
+        whirlRingMesh.scale.setScalar(0.85 + spinP * 2.9);
+        whirlRingMat.opacity = (1 - spinP) * 0.85;
+      } else if (attackComboStep === 3) {
+        // Combo 3 Finisher: Heavy Double-Arm Overhead Cleave with leap & ground slam
+        const windup = progress < 0.28 ? easeInOut(progress / 0.28) : 0;
+        const strike = progress >= 0.28 && progress < 0.62 ? easeOutCubic((progress - 0.28) / 0.34) : progress >= 0.62 ? 1 : 0;
+        const recover = progress >= 0.62 ? easeInOut((progress - 0.62) / 0.38) : 0;
+        const slam = strike * (1 - recover * 0.8);
 
-        slashArcMesh.visible = true;
-        slashArcMesh.rotation.set(0.35 * dir, 0, dir * (-0.4 + progress * 1.55));
-        slashArcMesh.scale.setScalar(0.95 + swing * 0.3);
-        slashArcMat.color.setHex(attackComboStep === 3 ? 0xf59e0b : 0x38bdf8);
-        slashArcMat.opacity = swing * 0.85;
+        torso.position.y = 0.96 + windup * 0.14 - slam * 0.2;
+        torso.rotation.x = -0.28 * windup + 0.56 * slam;
+        torso.rotation.y = 0.18 * windup - 0.18 * slam;
+        torso.rotation.z = 0;
+        head.rotation.x = 0.18 * windup - 0.28 * slam;
+
+        // Forward athletic lunge
+        leftLeg.rotation.x = -0.78 * slam;
+        leftKnee.rotation.x = 1.15 * slam;
+        rightLeg.rotation.x = 0.58 * slam;
+        rightKnee.rotation.x = 0.32 * slam;
+
+        // Both arms rise high overhead then smash straight down
+        rightArm.rotation.x = -2.45 * (1 - strike) + 0.48 * slam;
+        rightArm.rotation.z = -0.22 * (1 - slam);
+        rightElbow.rotation.x = -0.28;
+        leftArm.rotation.x = -2.25 * (1 - strike) + 0.38 * slam;
+        leftArm.rotation.z = 0.25 * (1 - slam);
+        leftElbow.rotation.x = -0.4;
+
+        bladeMat.emissive.setHex(0xf59e0b);
+        bladeMat.emissiveIntensity = 0.85 * (1 - recover * 0.7);
+
+        const arcAlpha = Math.sin(Math.min(1, Math.max(0, (progress - 0.22) / 0.55)) * Math.PI);
+        slashArcMesh.visible = arcAlpha > 0.05;
+        slashArcMesh.rotation.set(Math.PI * 0.5, Math.PI * 0.5, -0.35 + strike * 1.6);
+        slashArcMesh.scale.setScalar(1.2 + arcAlpha * 0.45);
+        slashArcMat.color.setHex(0xf59e0b);
+        slashArcMat.opacity = arcAlpha * 0.9;
+
+        whirlRingMesh.visible = progress > 0.38;
+        const ringP = Math.max(0, (progress - 0.38) / 0.62);
+        whirlRingMesh.scale.setScalar(0.7 + ringP * 2.1);
+        whirlRingMat.opacity = (1 - ringP) * 0.68;
+      } else {
+        // Combo 1 (Diagonal Forehand Cut) & Combo 2 (Reverse Rising Cross Cut)
+        const dir = attackComboStep === 1 ? 1 : -1;
+        // 0..0.22 windup coil, 0.22..0.56 explosive snap slash, 0.56..1.0 controlled follow-through
+        const slashT =
+          progress < 0.22
+            ? -0.24 * easeInOut(progress / 0.22)
+            : progress < 0.56
+            ? -0.24 + 1.24 * easeOutCubic((progress - 0.22) / 0.34)
+            : 1.0 - 0.18 * easeInOut((progress - 0.56) / 0.44);
+        const strikeStrength = Math.sin(Math.max(0, Math.min(1, (progress - 0.14) / 0.68)) * Math.PI);
+
+        torso.position.y = 0.96 - strikeStrength * 0.1;
+        torso.rotation.y = dir * (0.68 - slashT * 1.48);
+        torso.rotation.x = 0.12 + strikeStrength * 0.28;
+        torso.rotation.z = dir * -0.09 * strikeStrength;
+        head.rotation.y = -torso.rotation.y * 0.65;
+        head.rotation.x = -0.14;
+
+        // Real stepping lunge & weight transfer into the cut
+        if (dir === 1) {
+          leftLeg.rotation.x = -0.62 * strikeStrength;
+          leftKnee.rotation.x = 0.85 * strikeStrength;
+          rightLeg.rotation.x = 0.42 * strikeStrength;
+          rightKnee.rotation.x = 0.25 * strikeStrength;
+        } else {
+          rightLeg.rotation.x = -0.62 * strikeStrength;
+          rightKnee.rotation.x = 0.85 * strikeStrength;
+          leftLeg.rotation.x = 0.42 * strikeStrength;
+          leftKnee.rotation.x = 0.25 * strikeStrength;
+        }
+
+        // Sword arm whips through diagonal plane; off-arm counter-balances behind
+        if (dir === 1) {
+          rightArm.rotation.x = -1.95 + slashT * 2.2;
+          rightArm.rotation.z = -1.05 + slashT * 1.78;
+          rightElbow.rotation.x = -0.45 + strikeStrength * 0.25;
+        } else {
+          rightArm.rotation.x = -0.35 - slashT * 1.65;
+          rightArm.rotation.z = 0.92 - slashT * 1.72;
+          rightElbow.rotation.x = -0.58 + strikeStrength * 0.3;
+        }
+        leftArm.rotation.x = 0.42 * strikeStrength;
+        leftArm.rotation.z = 0.42 + strikeStrength * 0.22;
+        leftElbow.rotation.x = -0.82;
+
+        bladeMat.emissive.setHex(0x38bdf8);
+        bladeMat.emissiveIntensity = 0.35 + strikeStrength * 0.55;
+
+        slashArcMesh.visible = strikeStrength > 0.08;
+        slashArcMesh.rotation.set(0.38 * dir, 0, dir * (-0.55 + Math.max(0, slashT) * 1.75));
+        slashArcMesh.scale.setScalar(0.95 + strikeStrength * 0.38);
+        slashArcMat.color.setHex(0x38bdf8);
+        slashArcMat.opacity = strikeStrength * 0.88;
         whirlRingMesh.visible = false;
       }
       return;
     }
 
+    // Idle weapon glow
+    bladeMat.emissive.setHex(0x38bdf8);
+    bladeMat.emissiveIntensity = 0.32;
     slashArcMesh.visible = false;
     whirlRingMesh.visible = false;
 
     if (isBlockingPose) {
       torso.rotation.y = 0.38;
-      torso.rotation.x = 0.14;
-      leftArm.rotation.x = -1.15;
-      leftArm.rotation.z = -0.45;
-      leftElbow.rotation.x = -1.15;
-      rightArm.rotation.x = -1.05;
+      torso.rotation.x = 0.16;
+      torso.rotation.z = 0;
+      leftLeg.rotation.x = -0.25;
+      leftKnee.rotation.x = 0.45;
+      rightLeg.rotation.x = 0.25;
+      rightKnee.rotation.x = 0.32;
+      leftArm.rotation.x = -1.18;
+      leftArm.rotation.z = -0.46;
+      leftElbow.rotation.x = -1.18;
+      rightArm.rotation.x = -1.08;
       rightArm.rotation.z = 0.42;
-      rightElbow.rotation.x = -0.95;
+      rightElbow.rotation.x = -0.96;
       shieldMesh.visible = true;
-      (shieldMesh.material as THREE.MeshStandardMaterial).opacity = 0.32 + Math.sin(time * 8) * 0.06;
+      (shieldMesh.material as THREE.MeshStandardMaterial).opacity = 0.34 + Math.sin(time * 8) * 0.06;
     } else if (battleWeaponGroup.visible && shieldMesh.visible && (shieldMesh.material as THREE.MeshStandardMaterial).opacity < 0.4) {
       shieldMesh.visible = false;
       (shieldMesh.material as THREE.MeshStandardMaterial).opacity = 0;
@@ -1557,9 +1783,10 @@ export function buildCharacterModel(charDef: CharacterDef): CharacterModelInstan
     mode: 'IDLE' | 'WALK' | 'RUN',
     speedRatio: number,
     isJumping: boolean,
-    landingFactor: number
+    landingFactor: number,
+    verticalVel: number = 0
   ) => {
-    animateLocomotion(time, mode, speedRatio, isJumping, landingFactor);
+    animateLocomotion(time, mode, speedRatio, isJumping, landingFactor, verticalVel);
     if (battleWeaponGroup.visible) {
       animateCombatLayer(time);
     }
@@ -1600,40 +1827,42 @@ export function buildCharacterModel(charDef: CharacterDef): CharacterModelInstan
 export const SEGMENTS_PER_ROUTE = 2;
 export const RUNNER_ROUTE_ORDER: RunnerRouteId[] = [
   'JUNGLE',
+  'WATER_ROUTE',
+  'TWO_WAY',
   'RIVER_LOG',
+  'THREE_WAY',
+  'UTURN_ROAD',
   'YELLOW_BRICK',
   'SUNLIT_TRAIL',
-  'WATER_ROUTE',
   'TUNNEL',
   'OCEAN',
-  'TWO_WAY',
   'WATER_BRIDGE',
   'TRAIN_ROUTE',
   'MOUNTAIN',
-  'THREE_WAY',
   'FOREST',
   'DESERT_CANYON',
   'ICE_GLACIER',
   'VOLCANO_LAVA',
 ];
-export const RUNNER_CYCLE_LENGTH = RUNNER_ROUTE_ORDER.length * SEGMENTS_PER_ROUTE; // 32 segments
+export const RUNNER_CYCLE_LENGTH = RUNNER_ROUTE_ORDER.length * SEGMENTS_PER_ROUTE; // 34 segments
 
 export const RUNNER_ROUTE_META: Record<
   RunnerRouteId,
   { routeName: string; nextRouteId: RunnerRouteId; nextRouteName: string }
 > = {
-  JUNGLE: { routeName: 'Jungle Route', nextRouteId: 'RIVER_LOG', nextRouteName: 'River Log Route' },
-  RIVER_LOG: { routeName: 'River Log Route', nextRouteId: 'YELLOW_BRICK', nextRouteName: 'Yellow Brick Road' },
+  JUNGLE: { routeName: 'Jungle Route', nextRouteId: 'WATER_ROUTE', nextRouteName: 'Water Route' },
+  WATER_ROUTE: { routeName: 'Water Route', nextRouteId: 'TWO_WAY', nextRouteName: 'Two-Way Fork' },
+  TWO_WAY: { routeName: 'Two-Way Fork', nextRouteId: 'RIVER_LOG', nextRouteName: 'River Log Route' },
+  RIVER_LOG: { routeName: 'River Log Route', nextRouteId: 'THREE_WAY', nextRouteName: 'Three-Way Fork' },
+  THREE_WAY: { routeName: 'Three-Way Fork', nextRouteId: 'UTURN_ROAD', nextRouteName: 'U-Turn Road' },
+  UTURN_ROAD: { routeName: 'U-Turn Road', nextRouteId: 'YELLOW_BRICK', nextRouteName: 'Yellow Brick Road' },
   YELLOW_BRICK: { routeName: 'Yellow Brick Road', nextRouteId: 'SUNLIT_TRAIL', nextRouteName: 'Sunlit Dirt Trail' },
-  SUNLIT_TRAIL: { routeName: 'Sunlit Dirt Trail', nextRouteId: 'WATER_ROUTE', nextRouteName: 'Water Route' },
-  WATER_ROUTE: { routeName: 'Water Route', nextRouteId: 'TUNNEL', nextRouteName: 'Tunnel Route' },
+  SUNLIT_TRAIL: { routeName: 'Sunlit Dirt Trail', nextRouteId: 'TUNNEL', nextRouteName: 'Tunnel Route' },
   TUNNEL: { routeName: 'Tunnel Route', nextRouteId: 'OCEAN', nextRouteName: 'Ocean Route' },
-  OCEAN: { routeName: 'Ocean Route', nextRouteId: 'TWO_WAY', nextRouteName: 'Two-Way Route' },
-  TWO_WAY: { routeName: 'Two-Way Route', nextRouteId: 'WATER_BRIDGE', nextRouteName: 'Water Bridge' },
+  OCEAN: { routeName: 'Ocean Route', nextRouteId: 'WATER_BRIDGE', nextRouteName: 'Water Bridge' },
   WATER_BRIDGE: { routeName: 'Water Bridge', nextRouteId: 'TRAIN_ROUTE', nextRouteName: 'Train Route' },
   TRAIN_ROUTE: { routeName: 'Train Route', nextRouteId: 'MOUNTAIN', nextRouteName: 'Mountain Route' },
-  MOUNTAIN: { routeName: 'Mountain Route', nextRouteId: 'THREE_WAY', nextRouteName: 'Three-Way Route' },
-  THREE_WAY: { routeName: 'Three-Way Route', nextRouteId: 'FOREST', nextRouteName: 'Forest Route' },
+  MOUNTAIN: { routeName: 'Mountain Route', nextRouteId: 'FOREST', nextRouteName: 'Forest Route' },
   FOREST: { routeName: 'Forest Route', nextRouteId: 'DESERT_CANYON', nextRouteName: 'Desert Canyon' },
   DESERT_CANYON: { routeName: 'Desert Canyon', nextRouteId: 'ICE_GLACIER', nextRouteName: 'Ice Glacier' },
   ICE_GLACIER: { routeName: 'Ice Glacier', nextRouteId: 'VOLCANO_LAVA', nextRouteName: 'Volcano Lava' },
@@ -2040,10 +2269,12 @@ const sharedJunctionGoldMat = new THREE.MeshBasicMaterial({ color: 0xfbbf24 });
 let cachedForkMats: {
   twoWayAsphaltMat: THREE.MeshStandardMaterial;
   threeWayAsphaltMat: THREE.MeshStandardMaterial;
+  uTurnAsphaltMat: THREE.MeshStandardMaterial;
   badge01Red: THREE.MeshBasicMaterial;
   badge02Green: THREE.MeshBasicMaterial;
   badge02Orange: THREE.MeshBasicMaterial;
   badge03Green: THREE.MeshBasicMaterial;
+  badgeUTurn: THREE.MeshBasicMaterial;
 } | null = null;
 
 function getCachedForkMaterials() {
@@ -2054,14 +2285,16 @@ function getCachedForkMaterials() {
     c.width = width;
     c.height = 512;
     const g = c.getContext('2d')!;
-    g.fillStyle = '#1e2228';
+    g.fillStyle = '#1b1f26';
     g.fillRect(0, 0, width, 512);
+    // Double white outer borders matching uploaded road diagrams
     g.fillStyle = '#f8fafc';
-    g.fillRect(6, 0, 10, 512);
-    g.fillRect(width - 16, 0, 10, 512);
-    g.fillStyle = '#1e2228';
-    g.fillRect(10, 0, 3, 512);
-    g.fillRect(width - 13, 0, 3, 512);
+    g.fillRect(6, 0, 12, 512);
+    g.fillRect(width - 18, 0, 12, 512);
+    g.fillStyle = '#1b1f26';
+    g.fillRect(10, 0, 4, 512);
+    g.fillRect(width - 14, 0, 4, 512);
+    // Dashed centerlines
     g.fillStyle = '#ffffff';
     for (let yy = 16; yy < 512; yy += 64) {
       if (lanes === 2) {
@@ -2079,7 +2312,50 @@ function getCachedForkMaterials() {
     return new THREE.MeshStandardMaterial({ map: t, roughness: 0.78, metalness: 0.08 });
   };
 
-  const makeBadge = (num: string, bg: string) => {
+  const makeUTurnAsphalt = () => {
+    const c = document.createElement('canvas');
+    c.width = 384;
+    c.height = 512;
+    const g = c.getContext('2d')!;
+    g.fillStyle = '#1b1f26';
+    g.fillRect(0, 0, 384, 512);
+    // Double white outer borders
+    g.fillStyle = '#f8fafc';
+    g.fillRect(8, 0, 14, 512);
+    g.fillRect(362, 0, 14, 512);
+    g.fillStyle = '#1b1f26';
+    g.fillRect(13, 0, 4, 512);
+    g.fillRect(367, 0, 4, 512);
+    // Dashed yellow divider down middle
+    g.fillStyle = '#facc15';
+    for (let yy = 24; yy < 512; yy += 64) {
+      g.fillRect(187, yy, 10, 36);
+    }
+    // Bold painted curved 180-degree U-turn arrow
+    g.strokeStyle = '#fbbf24';
+    g.lineWidth = 24;
+    g.lineCap = 'round';
+    g.beginPath();
+    g.moveTo(270, 410);
+    g.lineTo(270, 210);
+    g.arc(192, 210, 78, 0, Math.PI, true);
+    g.lineTo(114, 340);
+    g.stroke();
+    // Arrowhead pointing back
+    g.fillStyle = '#fbbf24';
+    g.beginPath();
+    g.moveTo(114, 390);
+    g.lineTo(66, 322);
+    g.lineTo(162, 322);
+    g.closePath();
+    g.fill();
+
+    const t = new THREE.CanvasTexture(c);
+    t.colorSpace = THREE.SRGBColorSpace;
+    return new THREE.MeshStandardMaterial({ map: t, roughness: 0.78, metalness: 0.08 });
+  };
+
+  const makeBadge = (label: string, bg: string, fontSize = 52) => {
     const c = document.createElement('canvas');
     c.width = 128;
     c.height = 128;
@@ -2093,10 +2369,10 @@ function getCachedForkMaterials() {
     g.fillStyle = bg;
     g.fill();
     g.fillStyle = '#ffffff';
-    g.font = '900 52px system-ui, sans-serif';
+    g.font = `900 ${fontSize}px system-ui, sans-serif`;
     g.textAlign = 'center';
     g.textBaseline = 'middle';
-    g.fillText(num, 64, 68);
+    g.fillText(label, 64, 67);
     const t = new THREE.CanvasTexture(c);
     t.colorSpace = THREE.SRGBColorSpace;
     return new THREE.MeshBasicMaterial({ map: t, transparent: true, side: THREE.DoubleSide });
@@ -2105,10 +2381,12 @@ function getCachedForkMaterials() {
   cachedForkMats = {
     twoWayAsphaltMat: makeAsphalt(256, 2),
     threeWayAsphaltMat: makeAsphalt(384, 3),
+    uTurnAsphaltMat: makeUTurnAsphalt(),
     badge01Red: makeBadge('01', '#e11d2a'),
     badge02Green: makeBadge('02', '#16a34a'),
     badge02Orange: makeBadge('02', '#f97316'),
     badge03Green: makeBadge('03', '#16a34a'),
+    badgeUTurn: makeBadge('↺', '#d97706', 64),
   };
   return cachedForkMats;
 }
@@ -2720,17 +2998,23 @@ export function buildTrackSegment(
     canalWater.position.set(0, -0.34, 0);
     group.add(canalWater);
 
-    // Three-lane wet aqua causeway deck with shallow glistening water sheen strips between lanes
+    // Three-lane flooded swim channel deck beneath shimmering translucent aqua water
     const baseDeck = new THREE.Mesh(new THREE.BoxGeometry(8.2, 0.36, length), sharedWaterCausewayMat);
-    baseDeck.position.set(0, -0.18, 0);
+    baseDeck.position.set(0, -0.32, 0);
     baseDeck.receiveShadow = true;
     group.add(baseDeck);
 
-    // Thin glistening running water ribbons flanking the causeway
+    // Translucent swim water sheet flowing right across the hero's path
+    const swimSurface = new THREE.Mesh(new THREE.PlaneGeometry(8.15, length), sharedRunnerWaterMat);
+    swimSurface.rotation.x = -Math.PI / 2;
+    swimSurface.position.set(0, 0.08, 0);
+    group.add(swimSurface);
+
+    // Shimmering foam swim lane dividers so the player clearly sees all 3 water channels
     for (const laneEdgeX of [-1.25, 1.25]) {
-      const rippleRibbon = new THREE.Mesh(new THREE.PlaneGeometry(0.32, length), sharedCyanGlowMat);
+      const rippleRibbon = new THREE.Mesh(new THREE.PlaneGeometry(0.28, length), sharedCyanGlowMat);
       rippleRibbon.rotation.x = -Math.PI / 2;
-      rippleRibbon.position.set(laneEdgeX, 0.015, 0);
+      rippleRibbon.position.set(laneEdgeX, 0.1, 0);
       group.add(rippleRibbon);
     }
 
@@ -2847,7 +3131,7 @@ export function buildTrackSegment(
     }
 
     // =========================================================================
-    // ROUTE 8: TWO-WAY ROUTE (Picture 1: 01 Red LEFT  |  02 Green RIGHT)
+    // ROUTE 8: TWO-WAY ROUTE (Picture 1: 01 Red LEFT [+X]  |  02 Green RIGHT [-X])
     // =========================================================================
   } else if (routeId === 'TWO_WAY') {
     const { twoWayAsphaltMat, badge01Red: redBadgeMat, badge02Green: greenBadgeMat } = getCachedForkMaterials();
@@ -2872,19 +3156,18 @@ export function buildTrackSegment(
       rail.position.set(side * 5.0, 0.6, 0);
       group.add(rail);
 
-      // Painted circular 01 Red (Left, -X) / 02 Green (Right, +X) emblem on the asphalt
-      const roadDecal = new THREE.Mesh(new THREE.PlaneGeometry(1.9, 1.9), side < 0 ? redBadgeMat : greenBadgeMat);
+      // Painted circular 01 Red (Screen LEFT = +X) / 02 Green (Screen RIGHT = -X) emblem right-side-up on the asphalt
+      const roadDecal = new THREE.Mesh(new THREE.PlaneGeometry(2.0, 2.0), side > 0 ? redBadgeMat : greenBadgeMat);
       roadDecal.rotation.x = -Math.PI / 2;
-      roadDecal.position.set(side * 2.5, 0.04, length * 0.25);
+      roadDecal.rotation.z = Math.PI;
+      roadDecal.position.set(side * 2.45, 0.04, length * 0.2);
       group.add(roadDecal);
 
       // Curved visual branch wing curving outward from each lane matching Picture 1
-      if (variantIndex === 0) {
-        const wing = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.22, 6.2), twoWayAsphaltMat);
-        wing.position.set(side * 6.4, -0.1, -length * 0.2);
-        wing.rotation.y = side * -0.58;
-        group.add(wing);
-      }
+      const wing = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.24, 7.0), twoWayAsphaltMat);
+      wing.position.set(side * 6.3, -0.1, variantIndex === 0 ? -length * 0.18 : length * 0.22);
+      wing.rotation.y = side * 0.68;
+      group.add(wing);
 
       addLanternOrTorch(side * 4.75, 0.4, 0, side, segmentIndex + side, true);
     }
@@ -2901,7 +3184,7 @@ export function buildTrackSegment(
     medianStripe.position.set(0, 0.62, medianZ);
     group.add(medianStripe);
 
-    // Overhead Fork Split Gantry with crisp 01 Red (Left) / 02 Green (Right) Badges
+    // Overhead Fork Split Gantry facing the player (rotation.y = Math.PI so 01/02 are never mirrored)
     if (variantIndex === 0) {
       for (const side of [-1, 1]) {
         const col = new THREE.Mesh(new THREE.BoxGeometry(0.45, 5.2, 0.45), sharedTunnelConcreteMat);
@@ -2913,14 +3196,15 @@ export function buildTrackSegment(
       group.add(gantryBeam);
 
       for (const dir of [-1, 1]) {
-        const badge = new THREE.Mesh(new THREE.PlaneGeometry(1.8, 1.8), dir < 0 ? redBadgeMat : greenBadgeMat);
-        badge.position.set(dir * 2.5, 5.25, -length * 0.22 + 0.35);
+        const badge = new THREE.Mesh(new THREE.PlaneGeometry(1.85, 1.85), dir > 0 ? redBadgeMat : greenBadgeMat);
+        badge.position.set(dir * 2.5, 5.25, -length * 0.22 - 0.35);
+        badge.rotation.y = Math.PI;
         group.add(badge);
       }
     }
 
     // =========================================================================
-    // ROUTE 9: THREE-WAY ROUTE (Picture 2: 01 Red LEFT | 02 Orange STRAIGHT | 03 Green RIGHT)
+    // ROUTE 9: THREE-WAY ROUTE (Picture 2: 01 Red LEFT [+X] | 02 Orange STRAIGHT | 03 Green RIGHT [-X])
     // =========================================================================
   } else if (routeId === 'THREE_WAY') {
     const {
@@ -2948,16 +3232,17 @@ export function buildTrackSegment(
       group.add(divider);
     }
 
-    // Painted circular 01 / 02 / 03 road emblems across all 3 channels
+    // Painted circular 01 Red (LEFT = +X) / 02 Orange (STRAIGHT = 0) / 03 Green (RIGHT = -X) road emblems
     const laneSpecs: Array<[number, THREE.MeshBasicMaterial]> = [
-      [-2.8, b1Mat],
+      [2.8, b1Mat],
       [0, b2Mat],
-      [2.8, b3Mat],
+      [-2.8, b3Mat],
     ];
     for (const [laneX, bMat] of laneSpecs) {
-      const roadDecal = new THREE.Mesh(new THREE.PlaneGeometry(1.75, 1.75), bMat);
+      const roadDecal = new THREE.Mesh(new THREE.PlaneGeometry(1.8, 1.8), bMat);
       roadDecal.rotation.x = -Math.PI / 2;
-      roadDecal.position.set(laneX, 0.04, length * 0.25);
+      roadDecal.rotation.z = Math.PI;
+      roadDecal.position.set(laneX, 0.04, length * 0.22);
       group.add(roadDecal);
     }
 
@@ -2967,12 +3252,10 @@ export function buildTrackSegment(
       curb.position.set(side * 4.65, 0.12, 0);
       group.add(curb);
 
-      if (variantIndex === 0) {
-        const wing = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.22, 6.4), threeWayAsphaltMat);
-        wing.position.set(side * 6.5, -0.1, -length * 0.25);
-        wing.rotation.y = side * -0.62;
-        group.add(wing);
-      }
+      const wing = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.24, 7.0), threeWayAsphaltMat);
+      wing.position.set(side * 6.5, -0.1, variantIndex === 0 ? -length * 0.22 : length * 0.22);
+      wing.rotation.y = side * 0.68;
+      group.add(wing);
 
       for (const pz of [-length * 0.35, 0, length * 0.35]) {
         const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.7, 5.2, 0.7), sharedPillarMat);
@@ -2983,15 +3266,16 @@ export function buildTrackSegment(
       addLanternOrTorch(side * 4.55, 0.2, length * 0.18, side, segmentIndex * 2.1 + side, true);
     }
 
-    // Overhead Triple-Branch Gantry showing exact 01 Red / 02 Orange / 03 Green Badges
+    // Overhead Triple-Branch Gantry facing the player (un-mirrored 01 Red / 02 Orange / 03 Green)
     if (variantIndex === 0) {
       const headerBeam = new THREE.Mesh(new THREE.BoxGeometry(10.8, 0.75, 0.8), sharedWallCapMat);
       headerBeam.position.set(0, 5.0, -length * 0.35);
       group.add(headerBeam);
 
       for (const [laneX, bMat] of laneSpecs) {
-        const badge = new THREE.Mesh(new THREE.PlaneGeometry(1.75, 1.75), bMat);
-        badge.position.set(laneX, 5.25, -length * 0.35 + 0.48);
+        const badge = new THREE.Mesh(new THREE.PlaneGeometry(1.8, 1.8), bMat);
+        badge.position.set(laneX, 5.25, -length * 0.35 - 0.48);
+        badge.rotation.y = Math.PI;
         group.add(badge);
       }
     }
@@ -3364,6 +3648,65 @@ export function buildTrackSegment(
       ruin.scale.set(1.5, 1.8, 1.4);
       group.add(ruin);
     }
+    // =========================================================================
+    // ROUTE 17: U-TURN ROAD (Sweeping 180° Curved Asphalt Loop & U-Turn Signage)
+    // =========================================================================
+  } else if (routeId === 'UTURN_ROAD') {
+    const { uTurnAsphaltMat, badgeUTurn } = getCachedForkMaterials();
+
+    const road = new THREE.Mesh(new THREE.BoxGeometry(9.0, 0.42, length), uTurnAsphaltMat);
+    road.position.y = -0.21;
+    road.receiveShadow = true;
+    group.add(road);
+
+    const floor = new THREE.Mesh(new THREE.BoxGeometry(38.0, 0.34, length), sharedGrassTerrainMat);
+    floor.position.set(0, -0.46, 0);
+    group.add(floor);
+
+    // Sweeping outer curved U-turn loop asphalt deck + glowing yellow/black chevron guardrails
+    const loopDeck = new THREE.Mesh(
+      new THREE.RingGeometry(4.4, 8.6, 28, 1, 0, Math.PI),
+      uTurnAsphaltMat
+    );
+    loopDeck.rotation.x = -Math.PI / 2;
+    loopDeck.rotation.z = Math.PI;
+    loopDeck.position.set(0, -0.02, length * 0.08);
+    group.add(loopDeck);
+
+    const barrierArc = new THREE.Mesh(
+      new THREE.TorusGeometry(8.6, 0.28, 8, 28, Math.PI),
+      sharedHazardMat
+    );
+    barrierArc.rotation.x = Math.PI / 2;
+    barrierArc.position.set(0, 0.55, length * 0.08);
+    group.add(barrierArc);
+
+    // Side curbs, hazard posts & warm lights guiding the loop
+    for (const side of [-1, 1]) {
+      const curb = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.38, length), sharedHazardMat);
+      curb.position.set(side * 4.65, 0.12, 0);
+      group.add(curb);
+
+      addLanternOrTorch(side * 4.75, 0.35, -length * 0.25, side, segmentIndex + side, true);
+      addLanternOrTorch(side * 4.75, 0.35, length * 0.25, side, segmentIndex * 2 + side, true);
+    }
+
+    // Overhead U-Turn Signpost Gantry facing the player (un-mirrored amber ↺ badge)
+    if (variantIndex === 0) {
+      for (const side of [-1, 1]) {
+        const col = new THREE.Mesh(new THREE.BoxGeometry(0.45, 5.2, 0.45), sharedTunnelConcreteMat);
+        col.position.set(side * 4.85, 2.5, -length * 0.2);
+        group.add(col);
+      }
+      const beam = new THREE.Mesh(new THREE.BoxGeometry(10.6, 0.68, 0.55), sharedHazardMat);
+      beam.position.set(0, 4.95, -length * 0.2);
+      group.add(beam);
+
+      const uBadge = new THREE.Mesh(new THREE.PlaneGeometry(2.1, 2.1), badgeUTurn);
+      uBadge.position.set(0, 5.25, -length * 0.2 - 0.36);
+      uBadge.rotation.y = Math.PI;
+      group.add(uBadge);
+    }
   }
 
   // In-world 3-Way Junction Directional Arch Signpost at the end of every route
@@ -3380,15 +3723,15 @@ export function buildTrackSegment(
       group.add(post);
     }
 
-    // Glowing Left / Straight / Right Directional Arrows overhead
+    // Glowing Left (+X, 01 Red) / Straight (0, 02 Gold) / Right (-X, 03 Green) Directional Arrows
     const arrowLeft = new THREE.Mesh(sharedChevronGeo, sharedEmeraldGlowMat);
     arrowLeft.position.set(2.5, jy + 4.95, jz - 0.3);
-    arrowLeft.rotation.z = Math.PI / 2;
+    arrowLeft.rotation.z = -Math.PI / 2;
     const arrowStraight = new THREE.Mesh(sharedChevronGeo, sharedJunctionGoldMat);
     arrowStraight.position.set(0, jy + 4.95, jz - 0.3);
     const arrowRight = new THREE.Mesh(sharedChevronGeo, sharedCyanGlowMat);
     arrowRight.position.set(-2.5, jy + 4.95, jz - 0.3);
-    arrowRight.rotation.z = -Math.PI / 2;
+    arrowRight.rotation.z = Math.PI / 2;
     group.add(arrowLeft, arrowStraight, arrowRight);
   }
 

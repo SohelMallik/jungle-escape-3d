@@ -15,6 +15,23 @@ export type TimeOfDayPreset = 'AUTO' | 'DAY' | 'SUNSET' | 'NIGHT';
 
 export type WeatherType = 'AUTO' | 'CLEAR' | 'BREEZY' | 'RAIN';
 
+export type RemixId =
+  | 'JUNGLE_BASS'
+  | 'SHINOBI_PHONK'
+  | 'TEMPLE_EPIC'
+  | 'ISLAND_TROPICAL'
+  | 'NEON_ARCADE'
+  | 'CHILL_AMBIENT';
+
+export interface RemixTrackDef {
+  id: RemixId;
+  name: string;
+  shortName: string;
+  bpm: number;
+  vibe: string;
+  accent: string;
+}
+
 export interface BattleWorldStats {
   hp: number;
   maxHp: number;
@@ -108,6 +125,7 @@ export interface SaveData {
     musicVolume: number;
     isMuted: boolean;
     swipeSensitivity: number;
+    remixId: RemixId;
   };
 }
 
@@ -128,6 +146,7 @@ export type RunnerRouteId =
   | 'TRAIN_ROUTE'
   | 'MOUNTAIN'
   | 'THREE_WAY'
+  | 'UTURN_ROAD'
   | 'FOREST'
   | 'DESERT_CANYON'
   | 'ICE_GLACIER'
@@ -136,21 +155,24 @@ export type RunnerRouteId =
   | 'YELLOW_BRICK'
   | 'SUNLIT_TRAIL';
 
-export type JunctionDirection = 'LEFT' | 'STRAIGHT' | 'RIGHT';
+export type JunctionDirection = 'LEFT' | 'STRAIGHT' | 'RIGHT' | 'UTURN';
 
 export interface JunctionOption {
   direction: JunctionDirection;
   routeId: RunnerRouteId;
   routeName: string;
   keyHint: string;
+  badge?: string;
+  badgeColor?: 'RED' | 'ORANGE' | 'GREEN' | 'AMBER';
 }
 
 export interface JunctionOffer {
   active: boolean;
+  junctionType: 'TWO_WAY' | 'THREE_WAY' | 'UTURN';
   chosenDirection: JunctionDirection | null;
   timeRemaining: number;
   maxTime: number;
-  options: [JunctionOption, JunctionOption, JunctionOption];
+  options: JunctionOption[];
 }
 
 export interface RunnerRouteInfo {
@@ -159,6 +181,7 @@ export interface RunnerRouteInfo {
   nextRouteName: string;
   progress: number;
   bannerMessage: string | null;
+  isSwimming?: boolean;
   junction?: JunctionOffer | null;
 }
 

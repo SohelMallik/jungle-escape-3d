@@ -24,6 +24,7 @@ import {
   CloudSun,
   Skull,
   Users,
+  Music,
 } from 'lucide-react';
 import { ExploreState, TimeOfDayPreset, WeatherType } from '../types/game';
 
@@ -41,6 +42,8 @@ interface ExploreHUDProps {
   onOpenCharacters: () => void;
   onSwitchToRunner: () => void;
   onMainMenu: () => void;
+  activeRemixLabel: string;
+  onOpenRemix: () => void;
   onInputChange: (
     key: 'forward' | 'backward' | 'left' | 'right' | 'sprint' | 'camLeft' | 'camRight',
     pressed: boolean
@@ -74,6 +77,8 @@ export const ExploreHUD: React.FC<ExploreHUDProps> = ({
   onOpenCharacters,
   onSwitchToRunner,
   onMainMenu,
+  activeRemixLabel,
+  onOpenRemix,
   onInputChange,
 }) => {
   const TimeIcon = getTimeIcon(exploreState.timeOfDayPreset, exploreState.isNight);
@@ -87,16 +92,31 @@ export const ExploreHUD: React.FC<ExploreHUDProps> = ({
   );
 
   const bindHold = (key: 'forward' | 'backward' | 'left' | 'right' | 'camLeft' | 'camRight') => ({
-    onPointerDown: (e: React.PointerEvent) => {
+    onPointerDown: (e: React.PointerEvent<HTMLButtonElement>) => {
       e.stopPropagation();
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore if pointer capture is unsupported
+      }
       onInputChange(key, true);
     },
-    onPointerUp: (e: React.PointerEvent) => {
+    onPointerUp: (e: React.PointerEvent<HTMLButtonElement>) => {
+      e.stopPropagation();
+      try {
+        if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+          e.currentTarget.releasePointerCapture(e.pointerId);
+        }
+      } catch {
+        // Ignore
+      }
+      onInputChange(key, false);
+    },
+    onPointerCancel: (e: React.PointerEvent<HTMLButtonElement>) => {
       e.stopPropagation();
       onInputChange(key, false);
     },
-    onPointerLeave: () => onInputChange(key, false),
-    onPointerCancel: () => onInputChange(key, false),
+    onLostPointerCapture: () => onInputChange(key, false),
   });
 
   const isLowHp = battle.hp > 0 && battle.hp <= 30;
@@ -113,7 +133,7 @@ export const ExploreHUD: React.FC<ExploreHUDProps> = ({
           {/* Top-Left Corner: Hero HP, Stamina, Wave & Location */}
           <div className="flex flex-col gap-1 sm:gap-1.5 pointer-events-auto min-w-0 shrink">
             <div
-              className={`bg-slate-950/85 border px-2 sm:px-3 py-1 sm:py-2 rounded-xl shadow-xl w-40 sm:w-56 ${
+              className={`bg-slate-950/85 border px-2 sm:px-3 py-1 sm:py-2 rounded-xl shadow-xl w-36 sm:w-56 ${
                 isLowHp ? 'border-red-500' : 'border-emerald-500/40'
               }`}
             >
@@ -197,36 +217,36 @@ export const ExploreHUD: React.FC<ExploreHUDProps> = ({
           )}
 
           {/* Top-Right Controls (All labels visible on both Mobile & Laptop) */}
-          <div className="flex flex-wrap justify-end items-center gap-1 sm:gap-2 pointer-events-auto flex-1 min-w-0 sm:flex-none max-w-[180px] sm:max-w-none">
+          <div className="flex flex-wrap justify-end items-center gap-1 sm:gap-2 pointer-events-auto flex-1 min-w-0 sm:flex-none">
             <button
               type="button"
               onClick={onCycleTimeOfDay}
               onPointerDown={(e) => e.stopPropagation()}
-              className="touch-btn flex items-center gap-1 sm:gap-1.5 bg-slate-950/85 hover:bg-slate-900 border border-sky-400/40 px-1.5 sm:px-3 py-1 sm:py-2 rounded-lg sm:rounded-xl text-[9.5px] sm:text-xs font-bold text-sky-200 shadow-lg transition cursor-pointer whitespace-nowrap"
+              className="touch-btn flex items-center gap-1 sm:gap-1.5 bg-slate-950/85 hover:bg-slate-900 border border-sky-400/40 px-1.5 sm:px-3 py-0.5 sm:py-2 rounded-lg sm:rounded-xl text-[9px] sm:text-xs font-bold text-sky-200 shadow-lg transition cursor-pointer whitespace-nowrap"
               title="Cycle Sky Time of Day (Key: T)"
               aria-label="Cycle Sky"
             >
-              <TimeIcon size={12} className={`${exploreState.isNight ? 'text-indigo-300' : 'text-amber-300'} sm:w-[15px] sm:h-[15px] shrink-0`} />
-              <span className="text-white max-w-[66px] sm:max-w-none truncate">{exploreState.timeOfDayLabel}</span>
+              <TimeIcon size={11} className={`${exploreState.isNight ? 'text-indigo-300' : 'text-amber-300'} sm:w-[15px] sm:h-[15px] shrink-0`} />
+              <span className="text-white">{exploreState.timeOfDayLabel}</span>
             </button>
 
             <button
               type="button"
               onClick={onCycleWeather}
               onPointerDown={(e) => e.stopPropagation()}
-              className="touch-btn flex items-center gap-1 sm:gap-1.5 bg-slate-950/85 hover:bg-slate-900 border border-cyan-400/40 px-1.5 sm:px-3 py-1 sm:py-2 rounded-lg sm:rounded-xl text-[9.5px] sm:text-xs font-bold text-cyan-200 shadow-lg transition cursor-pointer whitespace-nowrap"
+              className="touch-btn flex items-center gap-1 sm:gap-1.5 bg-slate-950/85 hover:bg-slate-900 border border-cyan-400/40 px-1.5 sm:px-3 py-0.5 sm:py-2 rounded-lg sm:rounded-xl text-[9px] sm:text-xs font-bold text-cyan-200 shadow-lg transition cursor-pointer whitespace-nowrap"
               title="Cycle Weather (Key: R)"
               aria-label="Cycle Weather"
             >
-              <WeatherIcon size={12} className={`${exploreState.isRaining ? 'text-cyan-300' : 'text-emerald-300'} sm:w-[15px] sm:h-[15px] shrink-0`} />
-              <span className="text-white max-w-[66px] sm:max-w-none truncate">{exploreState.weatherLabel}</span>
+              <WeatherIcon size={11} className={`${exploreState.isRaining ? 'text-cyan-300' : 'text-emerald-300'} sm:w-[15px] sm:h-[15px] shrink-0`} />
+              <span className="text-white">{exploreState.weatherLabel}</span>
             </button>
 
             <button
               type="button"
               onClick={onToggleSprint}
               onPointerDown={(e) => e.stopPropagation()}
-              className={`touch-btn flex items-center gap-1 sm:gap-1.5 px-1.5 sm:px-3 py-1 sm:py-2 rounded-lg sm:rounded-xl border text-[9.5px] sm:text-xs font-extrabold shadow-lg transition cursor-pointer whitespace-nowrap ${
+              className={`touch-btn flex items-center gap-1 sm:gap-1.5 px-1.5 sm:px-3 py-0.5 sm:py-2 rounded-lg sm:rounded-xl border text-[9px] sm:text-xs font-extrabold shadow-lg transition cursor-pointer whitespace-nowrap ${
                 exploreState.isSprinting
                   ? 'bg-amber-500/90 border-amber-300 text-slate-950'
                   : 'bg-slate-950/85 hover:bg-slate-900 border-slate-700 text-slate-200'
@@ -234,9 +254,9 @@ export const ExploreHUD: React.FC<ExploreHUDProps> = ({
               title="Toggle Walk / Run (Hold Shift)"
             >
               {exploreState.isSprinting ? (
-                <Zap size={12} className="sm:w-[15px] sm:h-[15px] shrink-0" />
+                <Zap size={11} className="sm:w-[15px] sm:h-[15px] shrink-0" />
               ) : (
-                <Footprints size={12} className="sm:w-[15px] sm:h-[15px] shrink-0" />
+                <Footprints size={11} className="sm:w-[15px] sm:h-[15px] shrink-0" />
               )}
               <span>{exploreState.isSprinting ? 'RUN' : 'WALK'}</span>
             </button>
@@ -245,11 +265,11 @@ export const ExploreHUD: React.FC<ExploreHUDProps> = ({
               type="button"
               onClick={onSwitchToRunner}
               onPointerDown={(e) => e.stopPropagation()}
-              className="touch-btn flex items-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-1 sm:py-2 bg-amber-500 hover:bg-amber-400 text-slate-950 rounded-lg sm:rounded-xl text-[9.5px] sm:text-xs font-black shadow-lg transition cursor-pointer whitespace-nowrap"
+              className="touch-btn flex items-center gap-1 sm:gap-1.5 px-1.5 sm:px-3 py-0.5 sm:py-2 bg-amber-500 hover:bg-amber-400 text-slate-950 rounded-lg sm:rounded-xl text-[9px] sm:text-xs font-black shadow-lg transition cursor-pointer whitespace-nowrap"
               title="Switch to Endless Runner Mode"
               aria-label="Run Now"
             >
-              <Play size={11} className="fill-slate-950 sm:w-[14px] sm:h-[14px] shrink-0" />
+              <Play size={10} className="fill-slate-950 sm:w-[14px] sm:h-[14px] shrink-0" />
               <span>Run Now</span>
             </button>
 
@@ -257,23 +277,36 @@ export const ExploreHUD: React.FC<ExploreHUDProps> = ({
               type="button"
               onClick={onOpenCharacters}
               onPointerDown={(e) => e.stopPropagation()}
-              className="touch-btn flex items-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-1 sm:py-2 bg-slate-950/85 hover:bg-slate-900 border border-amber-400/45 text-amber-200 rounded-lg sm:rounded-xl text-[9.5px] sm:text-xs font-bold shadow-lg transition cursor-pointer whitespace-nowrap"
+              className="touch-btn flex items-center gap-1 sm:gap-1.5 px-1.5 sm:px-3 py-0.5 sm:py-2 bg-slate-950/85 hover:bg-slate-900 border border-amber-400/45 text-amber-200 rounded-lg sm:rounded-xl text-[9px] sm:text-xs font-bold shadow-lg transition cursor-pointer whitespace-nowrap"
               title="Change Character"
               aria-label="Change Character"
             >
-              <Users size={12} className="text-amber-400 sm:w-[15px] sm:h-[15px] shrink-0" />
+              <Users size={11} className="text-amber-400 sm:w-[15px] sm:h-[15px] shrink-0" />
               <span>Hero</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onOpenRemix}
+              onPointerDown={(e) => e.stopPropagation()}
+              className="touch-btn flex items-center gap-1 sm:gap-1.5 px-1.5 sm:px-3 py-0.5 sm:py-2 bg-slate-950/85 hover:bg-slate-900 border border-amber-400/45 text-amber-200 rounded-lg sm:rounded-xl text-[9px] sm:text-xs font-bold shadow-lg transition cursor-pointer whitespace-nowrap"
+              title={`Remix: ${activeRemixLabel}`}
+              aria-label="Change Music Remix"
+            >
+              <Music size={11} className="text-amber-400 sm:w-[15px] sm:h-[15px] shrink-0" />
+              <span className="hidden md:inline">{activeRemixLabel}</span>
+              <span className="md:hidden">Remix</span>
             </button>
 
             <button
               type="button"
               onClick={onMainMenu}
               onPointerDown={(e) => e.stopPropagation()}
-              className="touch-btn w-7 h-7 sm:w-10 sm:h-10 bg-slate-950/85 hover:bg-slate-900 border border-slate-700 rounded-lg sm:rounded-xl flex items-center justify-center text-slate-200 hover:text-white shadow-lg transition cursor-pointer shrink-0"
+              className="touch-btn w-6 h-6 sm:w-10 sm:h-10 bg-slate-950/85 hover:bg-slate-900 border border-slate-700 rounded-lg sm:rounded-xl flex items-center justify-center text-slate-200 hover:text-white shadow-lg transition cursor-pointer shrink-0"
               title="Return to Main Menu (Esc)"
               aria-label="Main Menu"
             >
-              <Home size={14} className="sm:w-[18px] sm:h-[18px]" />
+              <Home size={13} className="sm:w-[18px] sm:h-[18px]" />
             </button>
           </div>
         </div>
@@ -297,39 +330,39 @@ export const ExploreHUD: React.FC<ExploreHUDProps> = ({
         )}
       </div>
 
-      {/* Bottom Area: Clean Bottom-Docked Action Controls & Status (Leaves Front Center 100% Clear) */}
-      <div className="flex flex-col items-center gap-2 w-full">
+      {/* Bottom Area: Compact Bottom-Docked Action Controls & Status (Leaves Front Center Clear) */}
+      <div className="flex flex-col items-center gap-1 sm:gap-2 w-full">
         {/* Contextual Interact / Heal Prompt */}
         {exploreState.nearbyPrompt && (
           <button
             onClick={onInteract}
             onPointerDown={(e) => e.stopPropagation()}
-            className="pointer-events-auto px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 active:scale-95 text-slate-950 font-black text-xs md:text-sm tracking-wide shadow-xl border-t-2 border-amber-200 flex items-center gap-2 transition cursor-pointer"
+            className="pointer-events-auto px-3 sm:px-4 py-1.5 sm:py-2 rounded-xl bg-amber-500 hover:bg-amber-400 active:scale-95 text-slate-950 font-black text-[11px] sm:text-xs md:text-sm tracking-wide shadow-xl border-t-2 border-amber-200 flex items-center gap-1.5 sm:gap-2 transition cursor-pointer"
           >
-            <span className="px-1.5 py-0.5 rounded bg-slate-950 text-amber-300 font-mono text-xs">E</span>
+            <span className="px-1.5 py-0.5 rounded bg-slate-950 text-amber-300 font-mono text-[10px] sm:text-xs">E</span>
             <span>{exploreState.nearbyPrompt} (+Heal)</span>
           </button>
         )}
 
         {/* Quiet bottom-edge battle notification */}
         {(battle.battleStatus || exploreState.interactFeedback) && (
-          <div className="max-w-lg px-3.5 py-1.5 rounded-lg bg-slate-950/85 border border-emerald-500/40 text-emerald-100 text-xs font-bold text-center shadow-lg">
+          <div className="max-w-lg px-2.5 sm:px-3.5 py-1 sm:py-1.5 rounded-lg bg-slate-950/85 border border-emerald-500/40 text-emerald-100 text-[10.5px] sm:text-xs font-bold text-center shadow-lg leading-tight">
             {battle.battleStatus || exploreState.interactFeedback}
           </div>
         )}
 
         {/* Responsive Controls Row (Walk/Run + D-Pad on Phone/Tablet + Battle Action Buttons on All Screens) */}
-        <div className="flex justify-between items-end w-full gap-2 pointer-events-auto">
-          {/* Phone & Tablet Left Thumb Cluster: Explicit WALK / RUN Toggle + D-Pad */}
+        <div className="flex justify-between items-end w-full gap-1.5 sm:gap-2 pointer-events-auto">
+          {/* Phone & Tablet Left Thumb Cluster: Explicit WALK / RUN Toggle + Compact D-Pad */}
           <div className="show-on-touch flex-col gap-1 sm:gap-1.5">
-            <div className="grid grid-cols-2 gap-1 w-32 sm:w-40 bg-slate-950/85 border border-slate-700/80 p-1 rounded-xl shadow-lg">
+            <div className="grid grid-cols-2 gap-0.5 sm:gap-1 w-[122px] sm:w-40 bg-slate-950/90 border border-slate-700/85 p-0.5 sm:p-1 rounded-xl shadow-lg">
               <button
                 type="button"
                 onPointerDown={(e) => {
                   e.stopPropagation();
                   onSetSprintMode(false);
                 }}
-                className={`touch-btn h-8 rounded-lg flex items-center justify-center gap-1 text-[11px] font-black uppercase tracking-wide transition cursor-pointer ${
+                className={`touch-btn h-7 sm:h-8 rounded-lg flex items-center justify-center gap-1 text-[10px] sm:text-[11px] font-black uppercase tracking-wide transition cursor-pointer ${
                   !exploreState.isSprinting
                     ? 'bg-emerald-500 text-slate-950 shadow'
                     : 'text-slate-300 hover:text-white'
@@ -337,7 +370,7 @@ export const ExploreHUD: React.FC<ExploreHUDProps> = ({
                 aria-label="Walk Mode"
                 aria-pressed={!exploreState.isSprinting}
               >
-                <Footprints size={13} />
+                <Footprints size={12} className="sm:w-[13px] sm:h-[13px]" />
                 <span>Walk</span>
               </button>
               <button
@@ -346,7 +379,7 @@ export const ExploreHUD: React.FC<ExploreHUDProps> = ({
                   e.stopPropagation();
                   onSetSprintMode(true);
                 }}
-                className={`touch-btn h-8 rounded-lg flex items-center justify-center gap-1 text-[11px] font-black uppercase tracking-wide transition cursor-pointer ${
+                className={`touch-btn h-7 sm:h-8 rounded-lg flex items-center justify-center gap-1 text-[10px] sm:text-[11px] font-black uppercase tracking-wide transition cursor-pointer ${
                   exploreState.isSprinting
                     ? 'bg-amber-400 text-slate-950 shadow'
                     : 'text-slate-300 hover:text-white'
@@ -354,67 +387,67 @@ export const ExploreHUD: React.FC<ExploreHUDProps> = ({
                 aria-label="Run Mode"
                 aria-pressed={exploreState.isSprinting}
               >
-                <Zap size={13} />
+                <Zap size={12} className="sm:w-[13px] sm:h-[13px]" />
                 <span>Run</span>
               </button>
             </div>
 
-            <div className="grid grid-cols-3 gap-1 sm:gap-1.5 w-32 sm:w-40">
+            <div className="grid grid-cols-3 gap-1 sm:gap-1.5 w-[122px] sm:w-40">
               <div />
               <button
                 type="button"
                 {...bindHold('forward')}
-                className="touch-btn h-10 sm:h-12 bg-slate-950/80 active:bg-emerald-600/80 border border-slate-700 rounded-xl flex items-center justify-center text-white"
+                className="touch-btn touch-none h-9 sm:h-12 bg-slate-950/85 active:bg-emerald-600/85 border border-slate-600/90 rounded-xl flex items-center justify-center text-white shadow-lg"
                 aria-label="Move Forward"
               >
-                <ArrowUp size={18} />
+                <ArrowUp size={17} className="sm:w-[18px] sm:h-[18px]" />
               </button>
               <div />
               <button
                 type="button"
                 {...bindHold('left')}
-                className="touch-btn h-10 sm:h-12 bg-slate-950/80 active:bg-emerald-600/80 border border-slate-700 rounded-xl flex items-center justify-center text-white"
+                className="touch-btn touch-none h-9 sm:h-12 bg-slate-950/85 active:bg-emerald-600/85 border border-slate-600/90 rounded-xl flex items-center justify-center text-white shadow-lg"
                 aria-label="Move Left"
               >
-                <ArrowLeft size={18} />
+                <ArrowLeft size={17} className="sm:w-[18px] sm:h-[18px]" />
               </button>
               <button
                 type="button"
                 {...bindHold('backward')}
-                className="touch-btn h-10 sm:h-12 bg-slate-950/80 active:bg-emerald-600/80 border border-slate-700 rounded-xl flex items-center justify-center text-white"
+                className="touch-btn touch-none h-9 sm:h-12 bg-slate-950/85 active:bg-emerald-600/85 border border-slate-600/90 rounded-xl flex items-center justify-center text-white shadow-lg"
                 aria-label="Move Backward"
               >
-                <ArrowDown size={18} />
+                <ArrowDown size={17} className="sm:w-[18px] sm:h-[18px]" />
               </button>
               <button
                 type="button"
                 {...bindHold('right')}
-                className="touch-btn h-10 sm:h-12 bg-slate-950/80 active:bg-emerald-600/80 border border-slate-700 rounded-xl flex items-center justify-center text-white"
+                className="touch-btn touch-none h-9 sm:h-12 bg-slate-950/85 active:bg-emerald-600/85 border border-slate-600/90 rounded-xl flex items-center justify-center text-white shadow-lg"
                 aria-label="Move Right"
               >
-                <ArrowRight size={18} />
+                <ArrowRight size={17} className="sm:w-[18px] sm:h-[18px]" />
               </button>
             </div>
           </div>
 
-          {/* Easy Battle Action Cluster (2x2 Grid on Narrow Phones, Horizontal Row on Tablet/Desktop) */}
-          <div className="flex flex-col items-end gap-1.5 ml-auto">
-            <div className="show-on-touch gap-1.5">
+          {/* Easy Battle Action Cluster (Compact 2x2 Grid on Phones, Horizontal Row on Tablet/Desktop) */}
+          <div className="flex flex-col items-end gap-1 sm:gap-1.5 ml-auto">
+            <div className="show-on-touch gap-1 sm:gap-1.5">
               <button
                 type="button"
                 {...bindHold('camLeft')}
-                className="touch-btn w-10 h-9 sm:w-11 sm:h-10 bg-slate-950/80 border border-slate-700 rounded-lg flex items-center justify-center text-sky-300"
+                className="touch-btn touch-none w-9 h-7 sm:w-11 sm:h-10 bg-slate-950/85 border border-slate-600/90 rounded-lg flex items-center justify-center text-sky-300 shadow-lg"
                 aria-label="Rotate Camera Left"
               >
-                <RotateCcw size={16} />
+                <RotateCcw size={14} className="sm:w-4 sm:h-4" />
               </button>
               <button
                 type="button"
                 {...bindHold('camRight')}
-                className="touch-btn w-10 h-9 sm:w-11 sm:h-10 bg-slate-950/80 border border-slate-700 rounded-lg flex items-center justify-center text-sky-300"
+                className="touch-btn touch-none w-9 h-7 sm:w-11 sm:h-10 bg-slate-950/85 border border-slate-600/90 rounded-lg flex items-center justify-center text-sky-300 shadow-lg"
                 aria-label="Rotate Camera Right"
               >
-                <RotateCw size={16} />
+                <RotateCw size={14} className="sm:w-4 sm:h-4" />
               </button>
             </div>
 
@@ -423,21 +456,33 @@ export const ExploreHUD: React.FC<ExploreHUDProps> = ({
                 type="button"
                 onPointerDown={(e) => {
                   e.stopPropagation();
+                  try {
+                    e.currentTarget.setPointerCapture(e.pointerId);
+                  } catch {
+                    // Ignore
+                  }
                   onBlockChange(true);
                 }}
                 onPointerUp={(e) => {
                   e.stopPropagation();
+                  try {
+                    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                      e.currentTarget.releasePointerCapture(e.pointerId);
+                    }
+                  } catch {
+                    // Ignore
+                  }
                   onBlockChange(false);
                 }}
-                onPointerLeave={() => onBlockChange(false)}
                 onPointerCancel={() => onBlockChange(false)}
-                className={`touch-btn px-2.5 sm:px-3.5 h-10 sm:h-11 rounded-xl border font-extrabold text-[10px] sm:text-xs uppercase flex items-center justify-center gap-1 sm:gap-1.5 shadow-lg cursor-pointer transition ${
+                onLostPointerCapture={() => onBlockChange(false)}
+                className={`touch-btn touch-none px-2 sm:px-3.5 h-9 sm:h-11 rounded-xl border font-extrabold text-[10px] sm:text-xs uppercase flex items-center justify-center gap-1 sm:gap-1.5 shadow-lg cursor-pointer transition ${
                   battle.isBlocking
                     ? 'bg-sky-500 border-sky-200 text-slate-950'
                     : 'bg-slate-950/85 hover:bg-slate-900 border-sky-500/45 text-sky-200'
                 }`}
               >
-                <Shield size={13} className="sm:w-[14px] sm:h-[14px]" />
+                <Shield size={12} className="sm:w-[14px] sm:h-[14px]" />
                 <span>Block</span>
               </button>
 
@@ -447,13 +492,13 @@ export const ExploreHUD: React.FC<ExploreHUDProps> = ({
                   e.stopPropagation();
                   onAttack(true);
                 }}
-                className={`touch-btn px-2.5 sm:px-3.5 h-10 sm:h-11 rounded-xl border font-extrabold text-[10px] sm:text-xs uppercase flex items-center justify-center gap-1 sm:gap-1.5 shadow-lg cursor-pointer transition ${
+                className={`touch-btn touch-none px-2 sm:px-3.5 h-9 sm:h-11 rounded-xl border font-extrabold text-[10px] sm:text-xs uppercase flex items-center justify-center gap-1 sm:gap-1.5 shadow-lg cursor-pointer transition ${
                   battle.specialCooldown > 0
                     ? 'bg-slate-900/90 border-slate-700 text-slate-400'
                     : 'bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 border-amber-300 text-slate-950'
                 }`}
               >
-                <Flame size={13} className="sm:w-[14px] sm:h-[14px]" />
+                <Flame size={12} className="sm:w-[14px] sm:h-[14px]" />
                 <span>{battle.specialCooldown > 0 ? `${battle.specialCooldown}s` : 'Power'}</span>
               </button>
 
@@ -463,9 +508,9 @@ export const ExploreHUD: React.FC<ExploreHUDProps> = ({
                   e.stopPropagation();
                   onAttack(false);
                 }}
-                className="touch-btn px-2.5 sm:px-4 h-10 sm:h-12 rounded-xl bg-gradient-to-r from-rose-500 to-red-600 hover:from-rose-400 hover:to-red-500 active:scale-95 border border-rose-300 text-white font-black text-[10px] sm:text-xs uppercase flex items-center justify-center gap-1 sm:gap-1.5 shadow-xl cursor-pointer transition"
+                className="touch-btn touch-none px-2 sm:px-4 h-9 sm:h-12 rounded-xl bg-gradient-to-r from-rose-500 to-red-600 hover:from-rose-400 hover:to-red-500 active:scale-95 border border-rose-300 text-white font-black text-[10px] sm:text-xs uppercase flex items-center justify-center gap-1 sm:gap-1.5 shadow-xl cursor-pointer transition"
               >
-                <Swords size={14} className="sm:w-[15px] sm:h-[15px]" />
+                <Swords size={13} className="sm:w-[15px] sm:h-[15px]" />
                 <span>Attack</span>
               </button>
 
@@ -475,10 +520,10 @@ export const ExploreHUD: React.FC<ExploreHUDProps> = ({
                   e.stopPropagation();
                   onJump();
                 }}
-                className="touch-btn px-2.5 sm:px-3.5 h-10 sm:h-11 bg-emerald-500 hover:bg-emerald-400 active:scale-95 border border-emerald-300 rounded-xl text-slate-950 font-black text-[10px] sm:text-xs uppercase flex items-center justify-center gap-1 sm:gap-1.5 shadow-lg cursor-pointer transition"
+                className="touch-btn touch-none px-2 sm:px-3.5 h-9 sm:h-11 bg-emerald-500 hover:bg-emerald-400 active:scale-95 border border-emerald-300 rounded-xl text-slate-950 font-black text-[10px] sm:text-xs uppercase flex items-center justify-center gap-1 sm:gap-1.5 shadow-lg cursor-pointer transition"
                 title="Jump (Space)"
               >
-                <ArrowUp size={13} className="sm:w-[14px] sm:h-[14px]" />
+                <ArrowUp size={12} className="sm:w-[14px] sm:h-[14px]" />
                 <span>Jump</span>
               </button>
             </div>

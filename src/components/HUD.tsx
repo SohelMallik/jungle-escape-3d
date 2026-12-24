@@ -14,8 +14,15 @@ import {
   Moon,
   Users,
   Compass,
+  Music,
+  Waves,
 } from 'lucide-react';
-import { BeastState, CharacterDef, PowerUpState, RunnerRouteInfo } from '../types/game';
+import {
+  BeastState,
+  CharacterDef,
+  PowerUpState,
+  RunnerRouteInfo,
+} from '../types/game';
 
 interface HUDProps {
   score: number;
@@ -31,6 +38,8 @@ interface HUDProps {
   onCycleTimeOfDay: () => void;
   onOpenCharacters: () => void;
   onOpenRoutes: () => void;
+  activeRemixLabel: string;
+  onOpenRemix: () => void;
   onPause: () => void;
   onMoveLeft: () => void;
   onMoveRight: () => void;
@@ -52,6 +61,8 @@ export const HUD: React.FC<HUDProps> = ({
   onCycleTimeOfDay,
   onOpenCharacters,
   onOpenRoutes,
+  activeRemixLabel,
+  onOpenRemix,
   onPause,
   onMoveLeft,
   onMoveRight,
@@ -79,6 +90,8 @@ export const HUD: React.FC<HUDProps> = ({
       ? 'bg-amber-400'
       : routeInfo?.routeId === 'THREE_WAY'
       ? 'bg-indigo-400'
+      : routeInfo?.routeId === 'UTURN_ROAD'
+      ? 'bg-amber-400'
       : routeInfo?.routeId === 'FOREST'
       ? 'bg-lime-400'
       : routeInfo?.routeId === 'DESERT_CANYON'
@@ -138,10 +151,10 @@ export const HUD: React.FC<HUDProps> = ({
       {/* Top Bar Stats (100% feature & label parity across Mobile & Laptop) */}
       <div className="flex flex-col gap-1.5 sm:gap-2 w-full">
         {/* Row 1: Distance | Score | Gold + (Hero/Sky on sm+) + Pause */}
-        <div className="flex items-center sm:items-start justify-between gap-1 sm:gap-2 w-full min-w-0">
+        <div className="flex items-center sm:items-start justify-between gap-1 sm:gap-1.5 md:gap-2 w-full min-w-0">
           {/* Left: Distance (plus Speed/Route/Beast stacked on sm+) */}
           <div className="flex flex-col gap-1.5 pointer-events-auto min-w-0 shrink">
-            <div className="flex items-center gap-1.5 sm:gap-2.5 bg-slate-950/85 border border-emerald-500/35 px-2 sm:px-3.5 py-1 sm:py-1.5 rounded-xl shadow-lg">
+            <div className="flex items-center gap-1.5 sm:gap-2 bg-slate-950/85 border border-emerald-500/35 px-2 sm:px-2.5 md:px-3.5 py-1 sm:py-1.5 rounded-xl shadow-lg">
               {activeCharacter?.avatarUrl ? (
                 <img
                   src={activeCharacter.avatarUrl}
@@ -157,10 +170,10 @@ export const HUD: React.FC<HUDProps> = ({
                 </div>
               )}
               <div className="flex flex-col leading-none">
-                <span className="text-[7.5px] sm:text-[10px] uppercase tracking-wider text-slate-400 font-semibold">
+                <span className="text-[7.5px] sm:text-[9px] md:text-[10px] uppercase tracking-wider text-slate-400 font-semibold">
                   Distance
                 </span>
-                <span className="text-white font-mono font-bold text-xs sm:text-base md:text-lg leading-tight whitespace-nowrap">
+                <span className="text-white font-mono font-bold text-xs sm:text-sm md:text-lg leading-tight whitespace-nowrap">
                   {distance.toLocaleString()}
                   <span className="text-[9px] sm:text-xs text-emerald-400 font-normal ml-0.5">m</span>
                 </span>
@@ -223,25 +236,25 @@ export const HUD: React.FC<HUDProps> = ({
 
           {/* Center: Top Score */}
           <div className="flex flex-col items-center shrink-0">
-            <div className="bg-slate-950/85 border border-amber-500/45 px-2 sm:px-4 py-1 sm:py-1.5 rounded-xl shadow-lg flex flex-col items-center">
+            <div className="bg-slate-950/85 border border-amber-500/45 px-2 sm:px-3 md:px-4 py-1 sm:py-1.5 rounded-xl shadow-lg flex flex-col items-center">
               <span className="text-[7.5px] sm:text-[9px] uppercase tracking-widest text-amber-400 font-extrabold">
                 Score
               </span>
-              <span className="text-xs sm:text-xl md:text-2xl font-extrabold font-mono text-amber-300 leading-tight">
+              <span className="text-xs sm:text-lg md:text-2xl font-extrabold font-mono text-amber-300 leading-tight">
                 {score.toString().padStart(6, '0')}
               </span>
             </div>
           </div>
 
           {/* Right: Gold, (Hero/Sky on sm+), Pause & Power-Up Stack */}
-          <div className="relative flex items-center gap-1 sm:gap-2 pointer-events-auto shrink-0">
-            <div className="flex items-center gap-1 sm:gap-2 bg-slate-950/85 border border-amber-500/35 px-1.5 sm:px-3.5 py-1 sm:py-1.5 rounded-xl shadow-lg">
-              <span className="text-sm sm:text-lg leading-none">🪙</span>
+          <div className="relative flex items-center gap-1 sm:gap-1.5 md:gap-2 pointer-events-auto shrink-0">
+            <div className="flex items-center gap-1 sm:gap-1.5 md:gap-2 bg-slate-950/85 border border-amber-500/35 px-1.5 sm:px-2.5 md:px-3.5 py-1 sm:py-1.5 rounded-xl shadow-lg">
+              <span className="text-sm sm:text-base md:text-lg leading-none">🪙</span>
               <div className="flex flex-col leading-none">
-                <span className="text-[7.5px] sm:text-[10px] uppercase tracking-wider text-slate-400 font-semibold">
+                <span className="text-[7.5px] sm:text-[9px] md:text-[10px] uppercase tracking-wider text-slate-400 font-semibold">
                   Gold
                 </span>
-                <span className="text-amber-400 font-mono font-bold text-xs sm:text-base md:text-lg leading-tight">
+                <span className="text-amber-400 font-mono font-bold text-xs sm:text-sm md:text-lg leading-tight">
                   {coins}
                 </span>
               </div>
@@ -250,35 +263,47 @@ export const HUD: React.FC<HUDProps> = ({
             <button
               type="button"
               onClick={onOpenCharacters}
-              className="hidden sm:flex h-11 px-3 bg-slate-950/85 hover:bg-slate-900 border border-amber-400/45 rounded-xl items-center gap-1.5 text-amber-200 text-xs font-bold shadow-xl cursor-pointer transition whitespace-nowrap"
+              className="hidden sm:flex h-10 md:h-11 px-2 md:px-3 bg-slate-950/85 hover:bg-slate-900 border border-amber-400/45 rounded-xl items-center gap-1 md:gap-1.5 text-amber-200 text-[11px] md:text-xs font-bold shadow-xl cursor-pointer transition whitespace-nowrap"
               title="Change Character"
             >
-              <Users size={15} className="text-amber-400 shrink-0" />
+              <Users size={14} className="text-amber-400 shrink-0 md:w-[15px] md:h-[15px]" />
               <span>Hero</span>
             </button>
 
             <button
               type="button"
+              onClick={onOpenRemix}
+              className="hidden sm:flex h-10 md:h-11 px-2 md:px-2.5 bg-slate-950/85 hover:bg-slate-900 border border-amber-400/45 rounded-xl items-center gap-1 text-amber-200 text-[11px] md:text-xs font-bold shadow-xl cursor-pointer transition whitespace-nowrap"
+              title={`Remix: ${activeRemixLabel}`}
+              aria-label="Change Music Remix"
+            >
+              <Music size={14} className="text-amber-400 shrink-0" />
+              <span className="hidden lg:inline">{activeRemixLabel}</span>
+              <span className="lg:hidden">Remix</span>
+            </button>
+
+            <button
+              type="button"
               onClick={onCycleTimeOfDay}
-              className="hidden sm:flex h-11 px-3 bg-slate-950/85 hover:bg-slate-900 border border-sky-400/40 rounded-xl items-center gap-1.5 text-sky-200 text-xs font-bold shadow-xl cursor-pointer transition whitespace-nowrap"
+              className="hidden sm:flex h-10 md:h-11 px-2 md:px-3 bg-slate-950/85 hover:bg-slate-900 border border-sky-400/40 rounded-xl items-center gap-1 md:gap-1.5 text-sky-200 text-[11px] md:text-xs font-bold shadow-xl cursor-pointer transition whitespace-nowrap"
               title={`Sky: ${skyTimeLabel} (Press T to switch)`}
             >
               {isNight ? (
-                <Moon size={15} className="text-indigo-300 shrink-0" />
+                <Moon size={14} className="text-indigo-300 shrink-0 md:w-[15px] md:h-[15px]" />
               ) : (
-                <Sun size={15} className="text-amber-300 shrink-0" />
+                <Sun size={14} className="text-amber-300 shrink-0 md:w-[15px] md:h-[15px]" />
               )}
-              <span>{skyTimeLabel}</span>
+              <span className="max-w-[82px] md:max-w-none truncate">{skyTimeLabel}</span>
             </button>
 
             <button
               type="button"
               onClick={onPause}
-              className="touch-btn w-8 h-8 sm:w-11 sm:h-11 bg-slate-950/90 hover:bg-slate-800 active:scale-95 transition border border-slate-700/80 rounded-xl flex items-center justify-center text-amber-400 shadow-xl cursor-pointer"
+              className="touch-btn w-8 h-8 sm:w-10 sm:h-10 md:w-11 md:h-11 bg-slate-950/90 hover:bg-slate-800 active:scale-95 transition border border-slate-700/80 rounded-xl flex items-center justify-center text-amber-400 shadow-xl cursor-pointer"
               title="Pause Game (Esc)"
               aria-label="Pause Game"
             >
-              <Pause size={16} className="sm:w-5 sm:h-5" />
+              <Pause size={16} className="sm:w-[18px] sm:h-[18px] md:w-5 md:h-5" />
             </button>
 
             {/* Desktop/Tablet Active Power-Up Timers (Top-Right corner) */}
@@ -355,6 +380,16 @@ export const HUD: React.FC<HUDProps> = ({
 
               <button
                 type="button"
+                onClick={onOpenRemix}
+                className="touch-btn h-7 px-2 bg-slate-950/85 border border-amber-400/45 rounded-lg flex items-center gap-1 text-amber-200 text-[9.5px] font-bold shadow cursor-pointer whitespace-nowrap"
+                aria-label="Change Music Remix"
+              >
+                <Music size={11} className="text-amber-400 shrink-0" />
+                <span>Remix</span>
+              </button>
+
+              <button
+                type="button"
                 onClick={onCycleTimeOfDay}
                 className="touch-btn h-7 px-2 bg-slate-950/85 border border-sky-400/40 rounded-lg flex items-center gap-1 text-sky-200 text-[9.5px] font-bold shadow cursor-pointer whitespace-nowrap"
                 aria-label={`Sky: ${skyTimeLabel}`}
@@ -373,6 +408,16 @@ export const HUD: React.FC<HUDProps> = ({
         </div>
       </div>
 
+      {/* Live Swimming Indicator */}
+      {routeInfo?.isSwimming && (
+        <div className="flex flex-col items-center w-full pointer-events-none mt-1.5 sm:mt-2 mb-auto">
+          <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-cyan-950/90 border border-cyan-400/75 text-cyan-200 text-[10px] sm:text-xs font-black tracking-wider uppercase shadow-[0_0_16px_rgba(34,211,238,0.45)]">
+            <Waves size={13} className="text-cyan-300 shrink-0" />
+            <span>Swimming • Slide to Dive</span>
+          </div>
+        </div>
+      )}
+
       {/* On-Screen Action Controls (Shown on phones, tablets & coarse-pointer touch screens) */}
       <div className="show-on-touch justify-between items-end w-full pointer-events-auto">
         {/* Left/Right Lane buttons */}
@@ -383,10 +428,10 @@ export const HUD: React.FC<HUDProps> = ({
               e.stopPropagation();
               onMoveLeft();
             }}
-            className="touch-btn w-13 h-13 sm:w-16 sm:h-16 bg-slate-950/75 active:bg-amber-600/70 border border-slate-700/70 rounded-2xl flex items-center justify-center text-white active:scale-95 transition shadow-2xl cursor-pointer"
+            className="touch-btn touch-none w-12 h-12 sm:w-16 sm:h-16 bg-slate-950/85 active:bg-amber-600/80 border border-slate-500/80 rounded-2xl flex items-center justify-center text-white active:scale-95 transition shadow-2xl cursor-pointer"
             aria-label="Move Left"
           >
-            <ArrowLeft size={24} />
+            <ArrowLeft size={22} className="sm:w-6 sm:h-6" />
           </button>
           <button
             type="button"
@@ -394,10 +439,10 @@ export const HUD: React.FC<HUDProps> = ({
               e.stopPropagation();
               onMoveRight();
             }}
-            className="touch-btn w-13 h-13 sm:w-16 sm:h-16 bg-slate-950/75 active:bg-amber-600/70 border border-slate-700/70 rounded-2xl flex items-center justify-center text-white active:scale-95 transition shadow-2xl cursor-pointer"
+            className="touch-btn touch-none w-12 h-12 sm:w-16 sm:h-16 bg-slate-950/85 active:bg-amber-600/80 border border-slate-500/80 rounded-2xl flex items-center justify-center text-white active:scale-95 transition shadow-2xl cursor-pointer"
             aria-label="Move Right"
           >
-            <ArrowRight size={24} />
+            <ArrowRight size={22} className="sm:w-6 sm:h-6" />
           </button>
         </div>
 
@@ -409,10 +454,10 @@ export const HUD: React.FC<HUDProps> = ({
               e.stopPropagation();
               onJump();
             }}
-            className="touch-btn w-13 h-13 sm:w-16 sm:h-16 bg-amber-600/85 active:bg-amber-500 border border-amber-400/70 rounded-2xl flex items-center justify-center text-white active:scale-95 transition shadow-2xl cursor-pointer"
+            className="touch-btn touch-none w-12 h-12 sm:w-16 sm:h-16 bg-amber-500/95 active:bg-amber-400 border border-amber-200 rounded-2xl flex items-center justify-center text-slate-950 active:scale-95 transition shadow-2xl cursor-pointer"
             aria-label="Jump"
           >
-            <ArrowUp size={24} />
+            <ArrowUp size={22} className="sm:w-6 sm:h-6" />
           </button>
           <button
             type="button"
@@ -420,10 +465,10 @@ export const HUD: React.FC<HUDProps> = ({
               e.stopPropagation();
               onSlide();
             }}
-            className="touch-btn w-13 h-13 sm:w-16 sm:h-16 bg-slate-950/75 active:bg-amber-600/70 border border-slate-700/70 rounded-2xl flex items-center justify-center text-white active:scale-95 transition shadow-2xl cursor-pointer"
+            className="touch-btn touch-none w-12 h-12 sm:w-16 sm:h-16 bg-slate-950/85 active:bg-amber-600/80 border border-slate-500/80 rounded-2xl flex items-center justify-center text-white active:scale-95 transition shadow-2xl cursor-pointer"
             aria-label="Slide"
           >
-            <ArrowDown size={24} />
+            <ArrowDown size={22} className="sm:w-6 sm:h-6" />
           </button>
         </div>
       </div>

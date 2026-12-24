@@ -162,9 +162,10 @@ const DEFAULT_SAVE_DATA: SaveData = {
   },
   settings: {
     soundVolume: 0.8,
-    musicVolume: 0.6,
+    musicVolume: 0.65,
     isMuted: false,
     swipeSensitivity: 1.0,
+    remixId: 'JUNGLE_BASS',
   },
 };
 

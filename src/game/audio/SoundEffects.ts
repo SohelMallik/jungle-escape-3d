@@ -4,6 +4,59 @@
  * zero harsh unfiltered square/saw bursts, and zero tab-focus queue buildup.
  */
 
+import { RemixId, RemixTrackDef } from '../../types/game';
+
+export const REMIX_TRACKS: RemixTrackDef[] = [
+  {
+    id: 'JUNGLE_BASS',
+    name: 'Jungle Bass Remix',
+    shortName: 'Jungle Bass',
+    bpm: 128,
+    vibe: 'Punchy Kick • Tribal Drums • Drop',
+    accent: 'from-amber-500 to-emerald-500',
+  },
+  {
+    id: 'SHINOBI_PHONK',
+    name: 'Shinobi Drift Phonk',
+    shortName: 'Shinobi Phonk',
+    bpm: 140,
+    vibe: 'Heavy 808 • Cowbell • Fast Hats',
+    accent: 'from-rose-500 to-purple-600',
+  },
+  {
+    id: 'TEMPLE_EPIC',
+    name: 'Temple War Drums',
+    shortName: 'Temple Epic',
+    bpm: 116,
+    vibe: 'Taiko Drums • Heroic Lead • Deep',
+    accent: 'from-orange-500 to-red-600',
+  },
+  {
+    id: 'ISLAND_TROPICAL',
+    name: 'Sunstone Tropical Beat',
+    shortName: 'Tropical',
+    bpm: 118,
+    vibe: 'Steel Drum • Shaker • Island Groove',
+    accent: 'from-cyan-400 to-emerald-400',
+  },
+  {
+    id: 'NEON_ARCADE',
+    name: 'Neon Synth Rush',
+    shortName: 'Neon Synth',
+    bpm: 136,
+    vibe: 'Four-on-Floor • Arpeggio • Energy',
+    accent: 'from-sky-400 to-indigo-500',
+  },
+  {
+    id: 'CHILL_AMBIENT',
+    name: 'Calm Jungle Breeze',
+    shortName: 'Calm Breeze',
+    bpm: 94,
+    vibe: 'Soft Conga • Warm Marimba • Relaxed',
+    accent: 'from-teal-500 to-slate-500',
+  },
+];
+
 class SoundEffectsService {
   private ctx: AudioContext | null = null;
   private compressor: DynamicsCompressorNode | null = null;
@@ -14,9 +67,12 @@ class SoundEffectsService {
 
   private isMuted: boolean = false;
   private sfxVolume: number = 0.8;
-  private musicVolume: number = 0.45;
+  private musicVolume: number = 0.65;
+  private currentRemix: RemixId = 'JUNGLE_BASS';
   private ambientTimer: number | null = null;
   private isMusicRunning: boolean = false;
+  private previewStopTimer: number | null = null;
+  private remixStep: number = 0;
   private gestureBound: boolean = false;
 
   constructor() {
@@ -127,6 +183,49 @@ class SoundEffectsService {
     this.updateVolumes();
   }
 
+  public getRemix(): RemixId {
+    return this.currentRemix;
+  }
+
+  public setRemix(remixId: RemixId, previewIfStopped: boolean = false) {
+    const valid = REMIX_TRACKS.some((r) => r.id === remixId);
+    this.currentRemix = valid ? remixId : 'JUNGLE_BASS';
+    this.remixStep = 0;
+
+    if (this.isMusicRunning) {
+      // Restart timer cleanly at new BPM immediately
+      if (this.ambientTimer !== null) {
+        clearTimeout(this.ambientTimer);
+        this.ambientTimer = null;
+      }
+      this.scheduleNextRemixStep();
+    } else if (previewIfStopped && !this.isMuted) {
+      this.previewRemix(6500);
+    }
+  }
+
+  public previewRemix(durationMs: number = 6500) {
+    if (this.previewStopTimer !== null) {
+      clearTimeout(this.previewStopTimer);
+      this.previewStopTimer = null;
+    }
+    if (!this.isMusicRunning) {
+      this.startJungleAmbient();
+      this.previewStopTimer = window.setTimeout(() => {
+        this.previewStopTimer = null;
+        // Stop only if gameplay didn't take ownership (caller restarts music when entering game)
+        this.stopJungleAmbient();
+      }, durationMs);
+    }
+  }
+
+  public stopRemixPreview() {
+    if (this.previewStopTimer !== null) {
+      clearTimeout(this.previewStopTimer);
+      this.previewStopTimer = null;
+    }
+  }
+
   private updateVolumes() {
     if (!this.ctx || !this.masterGain || !this.sfxGain || !this.musicGain) return;
     const now = this.ctx.currentTime;
@@ -235,18 +334,19 @@ class SoundEffectsService {
     noise.stop(t + 0.25);
   }
 
-  public playCoin() {
+  public playCoin(streak: number = 0) {
     this.ensureContext(true);
     if (!this.ctx || this.ctx.state !== 'running' || !this.sfxGain || this.isMuted) return;
 
     const t = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
     const gain = this.ctx.createGain();
+    const pitchMult = Math.pow(1.045, Math.min(8, Math.max(0, streak)));
 
-    // Warm golden bell double-tone
+    // Warm golden bell double-tone climbing softly on fast coin streaks
     osc.type = 'sine';
-    osc.frequency.setValueAtTime(987.77, t); // B5
-    osc.frequency.setValueAtTime(1318.51, t + 0.055); // E6
+    osc.frequency.setValueAtTime(987.77 * pitchMult, t); // B5
+    osc.frequency.setValueAtTime(1318.51 * pitchMult, t + 0.055); // E6
 
     this.applyCleanEnvelope(gain, t, 0.005, 0.16, 0.18);
 
@@ -424,60 +524,281 @@ class SoundEffectsService {
     }
   }
 
-  public startJungleAmbient() {
-    if (this.isMusicRunning) return;
-    this.isMusicRunning = true;
+  private triggerKick(t: number, startFreq: number, endFreq: number, vol: number, dur: number) {
+    if (!this.ctx || !this.musicGain) return;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(startFreq, t);
+    osc.frequency.exponentialRampToValueAtTime(endFreq, t + dur * 0.65);
+    this.applyCleanEnvelope(gain, t, 0.004, vol, dur);
+    osc.connect(gain);
+    gain.connect(this.musicGain);
+    osc.start(t);
+    osc.stop(t + dur + 0.02);
+  }
 
-    // Gentle pentatonic wooden marimba melody + warm deep conga groove (zero shrill chirps!)
-    const marimbaNotes = [261.63, 293.66, 329.63, 392.0, 440.0, 392.0, 329.63, 293.66];
-    let step = 0;
+  private triggerClap(t: number, vol: number, freq: number = 1350, dur: number = 0.12) {
+    if (!this.ctx || !this.musicGain || !this.noiseBuffer) return;
+    const noise = this.ctx.createBufferSource();
+    noise.buffer = this.noiseBuffer;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(freq, t);
+    filter.Q.setValueAtTime(1.1, t);
+    const gain = this.ctx.createGain();
+    this.applyCleanEnvelope(gain, t, 0.005, vol, dur);
+    noise.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.musicGain);
+    noise.start(t, 0.03, dur + 0.02);
+    noise.stop(t + dur + 0.02);
+  }
 
-    const scheduleStep = () => {
-      if (!this.isMusicRunning) return;
+  private triggerHat(t: number, vol: number, dur: number = 0.045, freq: number = 5800) {
+    if (!this.ctx || !this.musicGain || !this.noiseBuffer) return;
+    const noise = this.ctx.createBufferSource();
+    noise.buffer = this.noiseBuffer;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'highpass';
+    filter.frequency.setValueAtTime(freq, t);
+    const gain = this.ctx.createGain();
+    this.applyCleanEnvelope(gain, t, 0.003, vol, dur);
+    noise.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.musicGain);
+    noise.start(t, 0.08, dur + 0.015);
+    noise.stop(t + dur + 0.015);
+  }
 
-      const isVisible = typeof document === 'undefined' || !document.hidden;
-      if (isVisible && this.ctx && this.ctx.state === 'running' && this.musicGain && !this.isMuted) {
-        const t = this.ctx.currentTime;
+  private triggerTone(
+    t: number,
+    freq: number,
+    vol: number,
+    dur: number,
+    type: OscillatorType = 'triangle',
+    filterFreq: number = 2200,
+    endFreq?: number
+  ) {
+    if (!this.ctx || !this.musicGain) return;
+    const osc = this.ctx.createOscillator();
+    const filter = this.ctx.createBiquadFilter();
+    const gain = this.ctx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, t);
+    if (endFreq) {
+      osc.frequency.exponentialRampToValueAtTime(endFreq, t + dur * 0.85);
+    }
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(filterFreq, t);
+    this.applyCleanEnvelope(gain, t, 0.007, vol, dur);
+    osc.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.musicGain);
+    osc.start(t);
+    osc.stop(t + dur + 0.02);
+  }
 
-        // Warm soft wooden conga pulse on beats 0 and 4
-        if (step % 4 === 0 || step % 8 === 6) {
-          const drumOsc = this.ctx.createOscillator();
-          const drumGain = this.ctx.createGain();
-          const accent = step % 8 === 0;
-          drumOsc.type = 'sine';
-          drumOsc.frequency.setValueAtTime(accent ? 115 : 88, t);
-          drumOsc.frequency.exponentialRampToValueAtTime(48, t + 0.12);
-          this.applyCleanEnvelope(drumGain, t, 0.008, accent ? 0.12 : 0.075, 0.14);
-          drumOsc.connect(drumGain);
-          drumGain.connect(this.musicGain);
-          drumOsc.start(t);
-          drumOsc.stop(t + 0.15);
+  private playRemixStep(remixId: RemixId, step: number, t: number) {
+    const barStep = step % 16;
+    const phrase = Math.floor(step / 16) % 4;
+
+    switch (remixId) {
+      case 'JUNGLE_BASS': {
+        // 128 BPM high-energy Jungle Bass Remix
+        if (barStep === 0 || barStep === 4 || barStep === 8 || barStep === 11 || barStep === 14) {
+          this.triggerKick(t, barStep === 0 ? 150 : 132, 42, barStep === 0 ? 0.28 : 0.22, 0.19);
         }
-
-        // Soft warm wooden marimba pluck every 2 steps (no harsh high frequencies)
-        if (step % 2 === 0) {
-          const noteFreq = marimbaNotes[(step / 2) % marimbaNotes.length];
-          const mOsc = this.ctx.createOscillator();
-          const mGain = this.ctx.createGain();
-          mOsc.type = 'sine';
-          mOsc.frequency.setValueAtTime(noteFreq, t);
-          this.applyCleanEnvelope(mGain, t, 0.012, 0.045, 0.28);
-          mOsc.connect(mGain);
-          mGain.connect(this.musicGain);
-          mOsc.start(t);
-          mOsc.stop(t + 0.3);
+        if (barStep === 4 || barStep === 12) {
+          this.triggerClap(t, 0.16, 1300, 0.12);
         }
+        if (barStep % 2 === 1) {
+          this.triggerHat(t, 0.055, barStep % 4 === 3 ? 0.055 : 0.038, 5200);
+        }
+        // Tribal tom syncopation
+        if (barStep === 3 || barStep === 6 || barStep === 10 || barStep === 15) {
+          this.triggerKick(t, barStep === 10 ? 195 : 165, 85, 0.11, 0.11);
+        }
+        // Punchy sub-bass groove
+        const bassRoots = [65.41, 65.41, 77.78, 87.31]; // C2, C2, Eb2, F2
+        if (barStep === 0 || barStep === 3 || barStep === 6 || barStep === 10 || barStep === 12) {
+          const root = bassRoots[phrase];
+          const note = barStep === 10 ? root * 1.5 : root;
+          this.triggerTone(t, note, 0.16, 0.2, 'sawtooth', 420);
+        }
+        // Catchy tribal marimba/synth hook
+        const leadNotes = [
+          523.25, 0, 392.0, 440.0, 523.25, 0, 659.25, 0,
+          587.33, 0, 440.0, 392.0, 523.25, 0, 392.0, 440.0,
+        ];
+        const lNote = leadNotes[barStep];
+        if (lNote > 0) {
+          this.triggerTone(t, lNote * (phrase === 3 ? 1.122 : 1), 0.075, 0.16, 'triangle', 2400);
+        }
+        break;
       }
 
-      step = (step + 1) % 16;
-      this.ambientTimer = window.setTimeout(scheduleStep, 320);
-    };
+      case 'SHINOBI_PHONK': {
+        // 140 BPM aggressive Drift Phonk Remix (filtered cowbell + booming 808)
+        if (barStep === 0 || barStep === 6 || barStep === 8 || barStep === 14) {
+          this.triggerKick(t, 140, 34, 0.3, 0.26);
+        }
+        if (barStep === 4 || barStep === 12) {
+          this.triggerClap(t, 0.18, 1650, 0.13);
+        }
+        // Fast trap hi-hat groove with 16th roll on bar end
+        if (barStep % 2 === 0 || barStep >= 13) {
+          this.triggerHat(t, barStep >= 13 ? 0.05 : 0.06, 0.032, 6400);
+        }
+        // Deep 808 glide bass
+        const bass808 = [55.0, 55.0, 49.0, 65.41]; // A1, A1, G1, C2
+        if (barStep === 0 || barStep === 8 || barStep === 11) {
+          const b = bass808[phrase];
+          this.triggerTone(t, b, 0.2, 0.28, 'sine', 280, b * 0.94);
+        }
+        // Iconic warm dual-tone cowbell melody
+        const cowbell = [
+          440, 0, 523.25, 0, 440, 0, 392, 0,
+          440, 0, 587.33, 523.25, 0, 440, 392, 0,
+        ];
+        const cb = cowbell[barStep];
+        if (cb > 0) {
+          this.triggerTone(t, cb, 0.085, 0.13, 'square', 1450);
+          this.triggerTone(t, cb * 1.498, 0.055, 0.11, 'triangle', 1650);
+        }
+        break;
+      }
 
+      case 'TEMPLE_EPIC': {
+        // 116 BPM cinematic Taiko war-drum remix
+        if (barStep === 0 || barStep === 3 || barStep === 6 || barStep === 8 || barStep === 12) {
+          const accent = barStep === 0 || barStep === 8;
+          this.triggerKick(t, accent ? 115 : 148, 38, accent ? 0.29 : 0.19, accent ? 0.3 : 0.18);
+        }
+        if (barStep === 4 || barStep === 12 || barStep === 14 || barStep === 15) {
+          this.triggerClap(t, barStep === 15 ? 0.11 : 0.14, 920, 0.15);
+        }
+        // Heroic low brass drone pad on beat 1
+        if (barStep === 0) {
+          const roots = [110, 98, 87.31, 98]; // A2, G2, F2, G2
+          const r = roots[phrase];
+          this.triggerTone(t, r, 0.1, 0.72, 'sawtooth', 520);
+          this.triggerTone(t, r * 1.498, 0.07, 0.68, 'triangle', 760);
+        }
+        // Heroic pentatonic temple flute/pluck
+        const epicLead = [
+          440, 0, 0, 523.25, 587.33, 0, 523.25, 0,
+          440, 0, 392, 0, 329.63, 0, 392, 440,
+        ];
+        const eNote = epicLead[barStep];
+        if (eNote > 0) {
+          this.triggerTone(t, eNote, 0.085, 0.24, 'triangle', 1900);
+        }
+        break;
+      }
+
+      case 'ISLAND_TROPICAL': {
+        // 118 BPM sunny Sunstone Island steel-drum remix
+        if (barStep === 0 || barStep === 4 || barStep === 8 || barStep === 12) {
+          this.triggerKick(t, 128, 46, 0.21, 0.16);
+        }
+        if (barStep === 4 || barStep === 12) {
+          this.triggerClap(t, 0.1, 1550, 0.08);
+        }
+        // Bouncy island shaker
+        if (barStep % 2 === 1) {
+          this.triggerHat(t, 0.05, 0.05, 4400);
+        }
+        // Steel-drum syncopated chord stabs
+        const chordRoots = [261.63, 392.0, 440.0, 349.23]; // C, G, Am, F
+        if (barStep === 2 || barStep === 6 || barStep === 10 || barStep === 14) {
+          const r = chordRoots[phrase];
+          this.triggerTone(t, r * 2, 0.06, 0.18, 'sine', 3000);
+          this.triggerTone(t, r * 2.5, 0.05, 0.17, 'triangle', 3200);
+        }
+        // Sunny bouncy bassline
+        const tropBass = [130.81, 196.0, 110.0, 174.61];
+        if (barStep === 0 || barStep === 6 || barStep === 8 || barStep === 14) {
+          const tb = tropBass[phrase];
+          this.triggerTone(t, tb, 0.14, 0.18, 'triangle', 560);
+        }
+        // Steel-drum melody
+        const steelNotes = [523.25, 0, 659.25, 587.33, 0, 523.25, 392.0, 0, 440.0, 0, 523.25, 659.25, 0, 587.33, 523.25, 0];
+        const sNote = steelNotes[barStep];
+        if (sNote > 0) {
+          this.triggerTone(t, sNote, 0.075, 0.17, 'sine', 3400);
+        }
+        break;
+      }
+
+      case 'NEON_ARCADE': {
+        // 136 BPM energetic Synthwave Rush
+        if (barStep % 4 === 0) {
+          this.triggerKick(t, 155, 42, 0.25, 0.17);
+        }
+        if (barStep === 4 || barStep === 12) {
+          this.triggerClap(t, 0.15, 1800, 0.14);
+        }
+        if (barStep % 4 === 2) {
+          this.triggerHat(t, 0.065, 0.075, 6000);
+        }
+        // Driving 8th-note synth bass
+        const synthBass = [82.41, 65.41, 98.0, 73.42]; // E2, C2, G2, D2
+        if (barStep % 2 === 0) {
+          const sb = synthBass[phrase];
+          this.triggerTone(t, sb, 0.13, 0.12, 'sawtooth', 520);
+        }
+        // Shimmering retro arpeggio
+        const arpOffset = [1, 1.25, 1.5, 2.0][barStep % 4];
+        const arpBase = synthBass[phrase] * 4;
+        this.triggerTone(t, arpBase * arpOffset, 0.055, 0.1, 'triangle', 2800);
+        break;
+      }
+
+      case 'CHILL_AMBIENT':
+      default: {
+        // 94 BPM relaxed Jungle Conga & Warm Marimba
+        if (barStep === 0 || barStep === 8 || barStep === 12) {
+          this.triggerKick(t, barStep === 0 ? 115 : 90, 48, barStep === 0 ? 0.14 : 0.09, 0.16);
+        }
+        const marimba = [261.63, 293.66, 329.63, 392.0, 440.0, 392.0, 329.63, 293.66];
+        if (barStep % 2 === 0) {
+          const mNote = marimba[(barStep / 2) % marimba.length];
+          this.triggerTone(t, mNote, 0.065, 0.28, 'sine', 1800);
+        }
+        if (barStep === 6 || barStep === 14) {
+          this.triggerHat(t, 0.025, 0.08, 3600);
+        }
+        break;
+      }
+    }
+  }
+
+  private scheduleNextRemixStep() {
+    if (!this.isMusicRunning) return;
+    const track = REMIX_TRACKS.find((r) => r.id === this.currentRemix) || REMIX_TRACKS[0];
+    const stepMs = Math.max(85, Math.round((60 / track.bpm / 4) * 1000));
+
+    const isVisible = typeof document === 'undefined' || !document.hidden;
+    if (isVisible && this.ctx && this.ctx.state === 'running' && this.musicGain && !this.isMuted) {
+      this.playRemixStep(this.currentRemix, this.remixStep, this.ctx.currentTime);
+    }
+
+    this.remixStep = (this.remixStep + 1) % 64;
+    this.ambientTimer = window.setTimeout(() => this.scheduleNextRemixStep(), stepMs);
+  }
+
+  public startJungleAmbient() {
+    this.stopRemixPreview();
+    if (this.isMusicRunning) return;
+    this.isMusicRunning = true;
+    this.remixStep = 0;
     this.ensureContext(true);
-    this.ambientTimer = window.setTimeout(scheduleStep, 320);
+    this.scheduleNextRemixStep();
   }
 
   public stopJungleAmbient() {
+    this.stopRemixPreview();
     this.isMusicRunning = false;
     if (this.ambientTimer !== null) {
       clearTimeout(this.ambientTimer);

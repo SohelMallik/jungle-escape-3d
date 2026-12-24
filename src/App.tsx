@@ -6,7 +6,7 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
 import { GameEngine } from './game/engine/GameEngine';
 import { SaveManager, INITIAL_CHARACTERS } from './game/data/SaveManager';
-import { SoundEffects } from './game/audio/SoundEffects';
+import { SoundEffects, REMIX_TRACKS } from './game/audio/SoundEffects';
 import {
   AuthUser,
   BeastState,
@@ -14,6 +14,7 @@ import {
   ExploreState,
   GameState,
   PowerUpState,
+  RemixId,
   RunnerRouteId,
   RunnerRouteInfo,
   RunSummary,
@@ -21,7 +22,7 @@ import {
   TimeOfDayPreset,
   WeatherType,
 } from './types/game';
-import { RUNNER_ROUTE_META } from './game/engine/ProceduralAssets';
+import { RUNNER_ROUTE_META, RUNNER_ROUTE_ORDER } from './game/engine/ProceduralAssets';
 import { HUD } from './components/HUD';
 import { ExploreHUD } from './components/ExploreHUD';
 import { MainMenu } from './components/MainMenu';
@@ -33,6 +34,7 @@ import { RouteSelectModal } from './components/RouteSelectModal';
 import { SettingsModal } from './components/SettingsModal';
 import { DocsViewerModal } from './components/DocsViewerModal';
 import { AuthModal } from './components/AuthModal';
+import { RemixModal } from './components/RemixModal';
 import { AuthService } from './game/auth/AuthService';
 import { AutoErrorHealer } from './game/diagnostics/AutoErrorHealer';
 
@@ -120,6 +122,7 @@ export default function App() {
   const [selectedRouteId, setSelectedRouteId] = useState<RunnerRouteId | null>(null);
   const [lockSelectedRoute, setLockSelectedRoute] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [isRemixOpen, setIsRemixOpen] = useState(false);
   const [isDocsOpen, setIsDocsOpen] = useState(false);
   const [isAuthOpen, setIsAuthOpen] = useState(false);
   const [authInitialMode, setAuthInitialMode] = useState<'login' | 'register'>('login');
@@ -170,6 +173,7 @@ export default function App() {
     SoundEffects.setMuted(saveData.settings.isMuted);
     SoundEffects.setSfxVolume(saveData.settings.soundVolume);
     SoundEffects.setMusicVolume(saveData.settings.musicVolume);
+    SoundEffects.setRemix(saveData.settings.remixId || 'JUNGLE_BASS', false);
 
     const engine = new GameEngine(
       canvasMountRef.current,
@@ -244,12 +248,13 @@ export default function App() {
   // Keyboard Event Listeners (Both Endless Runner & Open-World Free Explore)
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (isShopOpen || isCharSelectOpen || isRouteSelectOpen || isSettingsOpen || isDocsOpen || isAuthOpen) {
+      if (isShopOpen || isCharSelectOpen || isRouteSelectOpen || isSettingsOpen || isRemixOpen || isDocsOpen || isAuthOpen) {
         if (e.key === 'Escape') {
           setIsShopOpen(false);
           setIsCharSelectOpen(false);
           setIsRouteSelectOpen(false);
           setIsSettingsOpen(false);
+          setIsRemixOpen(false);
           setIsDocsOpen(false);
           setIsAuthOpen(false);
         }
@@ -350,6 +355,12 @@ export default function App() {
             engineRef.current.chooseJunctionDirection('RIGHT');
           }
           break;
+        case 'u':
+        case 'U':
+          if (gameState === 'PLAYING') {
+            engineRef.current.chooseJunctionDirection('UTURN');
+          }
+          break;
         case 'ArrowLeft':
         case 'a':
         case 'A':
@@ -382,6 +393,18 @@ export default function App() {
             engineRef.current.pauseGame();
           } else if (gameState === 'PAUSED') {
             engineRef.current.resumeGame();
+          }
+          break;
+        case 'Enter':
+          if (gameState === 'PAUSED') {
+            engineRef.current.resumeGame();
+          } else if (gameState === 'GAME_OVER') {
+            if (lastSummary?.mode === 'BATTLE') {
+              engineRef.current.startExploreMode();
+            } else {
+              engineRef.current.setRoutePreference(selectedRouteId, lockSelectedRoute);
+              engineRef.current.startRun();
+            }
           }
           break;
       }
@@ -440,7 +463,7 @@ export default function App() {
       window.removeEventListener('keyup', handleKeyUp);
       window.removeEventListener('blur', handleWindowBlur);
     };
-  }, [gameState, isShopOpen, isCharSelectOpen, isRouteSelectOpen, isSettingsOpen, isDocsOpen, isAuthOpen]);
+  }, [gameState, lastSummary, selectedRouteId, lockSelectedRoute, isShopOpen, isCharSelectOpen, isRouteSelectOpen, isSettingsOpen, isRemixOpen, isDocsOpen, isAuthOpen]);
 
   // Pointer Drag Screen Steering & Orbit Camera + Click Attack / Right-Click Block in Battle World
   const handlePointerDown = (e: React.PointerEvent) => {
@@ -498,13 +521,32 @@ export default function App() {
     orbitDragRef.current.pointerId = null;
   };
 
-  // Touch Gesture Listeners (Swipe Detection for Runner Mode)
+  // Touch Gesture Listeners (Instant early-fire swipe detection for crisp Runner Mode feel)
   const handleTouchStart = (e: React.TouchEvent) => {
     if (gameState !== 'PLAYING') return;
     if ((e.target as HTMLElement | null)?.closest('button, input, textarea, select')) return;
     if (e.touches.length !== 1) return;
     const touch = e.touches[0];
     touchStartRef.current = { x: touch.clientX, y: touch.clientY };
+  };
+
+  const handleTouchMove = (e: React.TouchEvent) => {
+    if (!touchStartRef.current || !engineRef.current || gameState !== 'PLAYING') return;
+    if (e.touches.length !== 1) return;
+    const touch = e.touches[0];
+    const dx = touch.clientX - touchStartRef.current.x;
+    const dy = touch.clientY - touchStartRef.current.y;
+    const deadZone = 28 / saveData.settings.swipeSensitivity;
+    if (Math.abs(dx) < deadZone && Math.abs(dy) < deadZone) return;
+
+    touchStartRef.current = null;
+    if (Math.abs(dx) > Math.abs(dy)) {
+      if (dx > 0) engineRef.current.moveRight();
+      else engineRef.current.moveLeft();
+    } else {
+      if (dy > 0) engineRef.current.slide();
+      else engineRef.current.jump();
+    }
   };
 
   const handleTouchEnd = (e: React.TouchEvent) => {
@@ -514,7 +556,7 @@ export default function App() {
     const dy = touch.clientY - touchStartRef.current.y;
     touchStartRef.current = null;
 
-    const deadZone = 32 / saveData.settings.swipeSensitivity;
+    const deadZone = 24 / saveData.settings.swipeSensitivity;
 
     if (Math.abs(dx) > Math.abs(dy)) {
       if (dx > deadZone) {
@@ -627,9 +669,19 @@ export default function App() {
     SoundEffects.setMuted(updated.settings.isMuted);
     SoundEffects.setSfxVolume(updated.settings.soundVolume);
     SoundEffects.setMusicVolume(updated.settings.musicVolume);
+    if (newSettings.remixId) {
+      SoundEffects.setRemix(newSettings.remixId, true);
+    }
     engineRef.current?.setSensitivity(updated.settings.swipeSensitivity);
     AuthService.syncSaveData(updated);
   }, []);
+
+  const handleSelectRemix = useCallback(
+    (remixId: RemixId) => {
+      handleUpdateSettings({ remixId, isMuted: false });
+    },
+    [handleUpdateSettings]
+  );
 
   const handleResetData = useCallback(() => {
     SaveManager.resetAllProgress();
@@ -670,10 +722,26 @@ export default function App() {
     setIsAuthOpen(false);
   }, []);
 
+  const activeRemixTrack =
+    REMIX_TRACKS.find((r) => r.id === saveData.settings.remixId) || REMIX_TRACKS[0];
+
+  const isAnyModalOpen =
+    isShopOpen ||
+    isCharSelectOpen ||
+    isRouteSelectOpen ||
+    isSettingsOpen ||
+    isRemixOpen ||
+    isDocsOpen ||
+    isAuthOpen;
+  const lockTouchGestures = !isAnyModalOpen && (gameState === 'PLAYING' || gameState === 'EXPLORING');
+
   return (
     <div
-      className="fixed inset-0 w-full h-full overflow-hidden bg-slate-950 font-sans select-none touch-none"
+      className={`fixed inset-0 w-full h-full overflow-hidden bg-slate-950 font-sans select-none ${
+        lockTouchGestures ? 'touch-none' : 'touch-pan-y'
+      }`}
       onTouchStart={handleTouchStart}
+      onTouchMove={handleTouchMove}
       onTouchEnd={handleTouchEnd}
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
@@ -708,12 +776,14 @@ export default function App() {
           selectedRouteLabel={
             selectedRouteId
               ? `${RUNNER_ROUTE_META[selectedRouteId].routeName}${lockSelectedRoute ? ' (Only)' : ''}`
-              : 'All 16 Routes (Auto)'
+              : `All ${RUNNER_ROUTE_ORDER.length} Routes (Auto)`
           }
           onOpenSettings={() => setIsSettingsOpen(true)}
           onOpenDocs={() => setIsDocsOpen(true)}
           onOpenAuth={handleOpenAuth}
           onToggleMute={handleToggleMute}
+          activeRemixLabel={activeRemixTrack.shortName}
+          onOpenRemix={() => setIsRemixOpen(true)}
         />
       )}
 
@@ -733,6 +803,8 @@ export default function App() {
           onOpenCharacters={() => setIsCharSelectOpen(true)}
           onSwitchToRunner={handleStartRun}
           onMainMenu={handleMainMenu}
+          activeRemixLabel={activeRemixTrack.shortName}
+          onOpenRemix={() => setIsRemixOpen(true)}
           onInputChange={(k, pressed) => engineRef.current?.setExploreInput(k, pressed)}
         />
       )}
@@ -780,6 +852,8 @@ export default function App() {
             }
             setIsRouteSelectOpen(true);
           }}
+          activeRemixLabel={activeRemixTrack.shortName}
+          onOpenRemix={() => setIsRemixOpen(true)}
           onPause={handlePause}
           onMoveLeft={() => engineRef.current?.moveLeft()}
           onMoveRight={() => engineRef.current?.moveRight()}
@@ -847,6 +921,18 @@ export default function App() {
           onClose={() => setIsSettingsOpen(false)}
           onUpdateSettings={handleUpdateSettings}
           onResetData={handleResetData}
+        />
+      )}
+
+      {isRemixOpen && (
+        <RemixModal
+          activeRemixId={saveData.settings.remixId || 'JUNGLE_BASS'}
+          musicVolume={saveData.settings.musicVolume}
+          isMuted={saveData.settings.isMuted}
+          onSelectRemix={handleSelectRemix}
+          onChangeMusicVolume={(vol) => handleUpdateSettings({ musicVolume: vol })}
+          onToggleMute={handleToggleMute}
+          onClose={() => setIsRemixOpen(false)}
         />
       )}
 

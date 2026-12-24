@@ -27,19 +27,19 @@ body,
 
 @media (min-width: 640px) {
   .safe-pad {
+    padding-top: max(0.75rem, env(safe-area-inset-top));
+    padding-right: max(0.75rem, env(safe-area-inset-right));
+    padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+    padding-left: max(0.75rem, env(safe-area-inset-left));
+  }
+}
+
+@media (min-width: 1024px) {
+  .safe-pad {
     padding-top: max(1rem, env(safe-area-inset-top));
     padding-right: max(1rem, env(safe-area-inset-right));
     padding-bottom: max(1rem, env(safe-area-inset-bottom));
     padding-left: max(1rem, env(safe-area-inset-left));
-  }
-}
-
-@media (min-width: 768px) {
-  .safe-pad {
-    padding-top: max(1.5rem, env(safe-area-inset-top));
-    padding-right: max(1.5rem, env(safe-area-inset-right));
-    padding-bottom: max(1.5rem, env(safe-area-inset-bottom));
-    padding-left: max(1.5rem, env(safe-area-inset-left));
   }
 }
 
