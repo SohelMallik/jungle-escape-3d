@@ -6,7 +6,7 @@
 
 ## Game Modes
 
-### 1. Endless Runner (`RUN NOW`
+### 1. Endless Runner (`RUN NOW`)
 Sprint across a procedural 3-lane track spanning **16 distinct biomes/routes**, dodge hazards, ride **Dug Jet** pads over moving trains, collect gold relics, and outrun the chasing beast. Choose your path mid-run at **3-Way Junctions**, or use the **Route Selector** to start on any route, auto-rotate through the cycle, or lock a single route.
 
 **16 Routes:**
