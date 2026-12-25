@@ -83,7 +83,7 @@ export const DocsViewerModal: React.FC<DocsViewerModalProps> = ({ onClose }) => 
         </div>
 
         {/* Content Viewer */}
-        <div className="p-6 overflow-y-auto font-mono text-xs text-slate-300 leading-relaxed space-y-4">
+        <div className="p-6 overflow-y-auto touch-pan-y overscroll-contain font-mono text-xs text-slate-300 leading-relaxed space-y-4">
           {activeTab === 'PRD' && (
             <div>
               <h3 className="text-base font-bold text-amber-300 mb-2"># Jungle Escape 3D — PRD Summary</h3>

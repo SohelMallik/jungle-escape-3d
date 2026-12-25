@@ -17,14 +17,15 @@ const ROUTE_VISUALS: Record<
   { accent: string; border: string; badge: string; desc: string }
 > = {
   JUNGLE: { accent: 'text-emerald-300', border: 'border-emerald-500/45', badge: 'bg-emerald-500/20', desc: 'Ancient temple ruins & torches' },
-  WATER_ROUTE: { accent: 'text-cyan-300', border: 'border-cyan-400/50', badge: 'bg-cyan-500/20', desc: 'Aqua causeway & Dug Jet launch' },
+  WATER_ROUTE: { accent: 'text-cyan-300', border: 'border-cyan-400/50', badge: 'bg-cyan-500/20', desc: 'Swim water channel & Dug Jet' },
   TUNNEL: { accent: 'text-slate-200', border: 'border-slate-400/50', badge: 'bg-slate-500/20', desc: 'Vaulted steel tunnel & lights' },
   OCEAN: { accent: 'text-sky-300', border: 'border-sky-400/50', badge: 'bg-sky-500/20', desc: 'Coastal waves & sandy cliffs' },
-  TWO_WAY: { accent: 'text-teal-300', border: 'border-teal-400/50', badge: 'bg-teal-500/20', desc: 'Split left or right lanes' },
+  TWO_WAY: { accent: 'text-teal-300', border: 'border-teal-400/50', badge: 'bg-teal-500/20', desc: '01 Red Left / 02 Green Right fork' },
   WATER_BRIDGE: { accent: 'text-sky-200', border: 'border-sky-300/50', badge: 'bg-sky-400/20', desc: 'Arched timber bridge over sea' },
   TRAIN_ROUTE: { accent: 'text-blue-300', border: 'border-blue-400/50', badge: 'bg-blue-500/20', desc: '3 rail tracks & moving trains' },
   MOUNTAIN: { accent: 'text-amber-300', border: 'border-amber-400/50', badge: 'bg-amber-500/20', desc: 'Highland slopes & boulders' },
-  THREE_WAY: { accent: 'text-indigo-300', border: 'border-indigo-400/50', badge: 'bg-indigo-500/20', desc: 'Triple-corridor temple lanes' },
+  THREE_WAY: { accent: 'text-indigo-300', border: 'border-indigo-400/50', badge: 'bg-indigo-500/20', desc: '01 Red / 02 Orange / 03 Green fork' },
+  UTURN_ROAD: { accent: 'text-amber-300', border: 'border-amber-400/55', badge: 'bg-amber-500/20', desc: '180° curved U-Turn loop road' },
   FOREST: { accent: 'text-lime-300', border: 'border-lime-400/50', badge: 'bg-lime-500/20', desc: 'Tall pines, oaks & mossy logs' },
   DESERT_CANYON: { accent: 'text-orange-300', border: 'border-orange-400/55', badge: 'bg-orange-500/20', desc: 'Red-rock buttes, sand & cacti' },
   ICE_GLACIER: { accent: 'text-cyan-200', border: 'border-cyan-200/55', badge: 'bg-cyan-300/20', desc: 'Frozen ice deck & glacier spires' },
@@ -110,7 +111,7 @@ export const RouteSelectModal: React.FC<RouteSelectModalProps> = ({
         </div>
 
         {/* Scrollable Route Cards Grid */}
-        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 overflow-y-auto pr-1">
+        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 overflow-y-auto touch-pan-y overscroll-contain pr-1">
           {RUNNER_ROUTE_ORDER.map((id, idx) => {
             const meta = RUNNER_ROUTE_META[id];
             const vis = ROUTE_VISUALS[id];

@@ -47,7 +47,7 @@ export const CharacterSelectModal: React.FC<CharacterSelectModalProps> = ({
         </div>
 
         {/* Character List */}
-        <div className="p-5 overflow-y-auto flex flex-col gap-4">
+        <div className="p-5 overflow-y-auto touch-pan-y overscroll-contain flex flex-col gap-4">
           {INITIAL_CHARACTERS.map((char) => {
             const isUnlocked = saveData.unlockedCharacters.includes(char.id);
             const isSelected = activeCharacterId === char.id;

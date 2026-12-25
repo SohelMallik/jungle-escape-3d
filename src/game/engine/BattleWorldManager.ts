@@ -487,9 +487,12 @@ export class BattleWorldManager {
           this.enemiesDefeated += 1;
           coinsEarned += enemy.spec.rewardCoins;
           defeatedName = enemy.spec.name;
+          const koHeal = enemy.spec.isBoss ? 20 : 8;
+          this.healPlayer(koHeal);
+          this.stamina = Math.min(this.maxStamina, this.stamina + 12);
           this.emitSparks(enemy.x, enemy.y + 1.4, enemy.z, 12);
           SoundEffects.playBeastRoar();
-          SoundEffects.playCoin();
+          SoundEffects.playCoin(enemy.spec.isBoss ? 5 : 2);
         } else {
           enemy.state = 'STAGGER';
           enemy.stateTimer = isSpecial ? 0.45 : 0.28;
@@ -503,7 +506,7 @@ export class BattleWorldManager {
     }
 
     const feedbackText = defeatedName
-      ? `Defeated ${defeatedName}! (+${coinsEarned} Gold)`
+      ? `Defeated ${defeatedName}! (+${coinsEarned} Gold, +HP)`
       : null;
     if (feedbackText) {
       this.setStatus(feedbackText, 3.0);
@@ -590,6 +593,11 @@ export class BattleWorldManager {
     }
 
     let livingCount = 0;
+    let activeAttackers = 0;
+    for (let i = 0; i < this.enemies.length; i++) {
+      const st = this.enemies[i].state;
+      if (st === 'WINDUP' || st === 'STRIKE') activeAttackers++;
+    }
 
     for (let i = 0; i < this.enemies.length; i++) {
       const e = this.enemies[i];
@@ -610,7 +618,7 @@ export class BattleWorldManager {
       const dx = playerX - e.x;
       const dz = playerZ - e.z;
       const distToPlayer = Math.hypot(dx, dz);
-      const aggroRange = e.spec.isBoss ? 17.5 : 13.5;
+      const aggroRange = e.spec.isBoss ? 12.2 : 10.2;
 
       // Apply knockback damping
       e.velX = THREE.MathUtils.damp(e.velX, 0, 9.0, dt);
@@ -633,25 +641,25 @@ export class BattleWorldManager {
         const pulse = 1.0 + Math.sin(time * 24) * 0.14;
         e.telegraphRing.scale.setScalar(pulse);
         e.telegraphMat.opacity = 0.75;
-        e.telegraphMat.color.setHex(e.stateTimer < 0.2 ? 0xef4444 : 0xf59e0b);
+        e.telegraphMat.color.setHex(e.stateTimer < 0.24 ? 0xef4444 : 0xf59e0b);
         isLunging = true;
 
         if (e.stateTimer <= 0) {
           e.state = 'STRIKE';
           e.stateTimer = 0.28;
           e.attackDidHit = false;
-          e.velX = Math.sin(e.yaw) * 6.5;
-          e.velZ = Math.cos(e.yaw) * 6.5;
+          e.velX = Math.sin(e.yaw) * 6.0;
+          e.velZ = Math.cos(e.yaw) * 6.0;
           e.telegraphRing.visible = false;
         }
       } else if (e.state === 'STRIKE') {
         e.stateTimer -= dt;
         isLunging = true;
-        const strikeReach = e.spec.isBoss ? 2.85 : 2.35;
+        const strikeReach = e.spec.isBoss ? 2.75 : 2.3;
         if (!e.attackDidHit && !this.playerDead && distToPlayer <= strikeReach && Math.abs(playerY - e.y) < 1.9) {
           e.attackDidHit = true;
           if (this.playerInvulnTimer <= 0) {
-            this.playerInvulnTimer = 0.65;
+            this.playerInvulnTimer = 0.85;
             this.lastAttackerName = e.spec.name;
             if (this.isBlocking) {
               const chipDmg = Math.max(2, Math.round(e.spec.damage * 0.2));
@@ -674,7 +682,8 @@ export class BattleWorldManager {
         }
         if (e.stateTimer <= 0) {
           e.state = 'COOLDOWN';
-          e.stateTimer = 0.95;
+          e.stateTimer = 1.35;
+          activeAttackers = Math.max(0, activeAttackers - 1);
         }
       } else if (e.state === 'COOLDOWN') {
         e.stateTimer -= dt;
@@ -686,9 +695,17 @@ export class BattleWorldManager {
         e.state = 'CHASE';
         e.yaw = Math.atan2(dx, dz);
         const attackTriggerDist = e.spec.isBoss ? 2.5 : 2.1;
-        if (distToPlayer <= attackTriggerDist) {
+        if (distToPlayer <= attackTriggerDist && activeAttackers < 1) {
           e.state = 'WINDUP';
-          e.stateTimer = 0.56;
+          e.stateTimer = 0.72;
+          activeAttackers++;
+        } else if (distToPlayer < 4.2 && activeAttackers >= 1) {
+          // Circle smoothly while another enemy is attacking instead of piling onto the player
+          const invD = 1 / Math.max(0.001, distToPlayer);
+          const strafeSign = i % 2 === 0 ? 1 : -1;
+          wishX = (-dz * invD) * strafeSign;
+          wishZ = (dx * invD) * strafeSign;
+          moveSpeed = e.spec.speed * 0.45;
         } else {
           wishX = dx / Math.max(0.001, distToPlayer);
           wishZ = dz / Math.max(0.001, distToPlayer);
@@ -716,8 +733,29 @@ export class BattleWorldManager {
         }
       }
 
-      const candX = e.x + (wishX * moveSpeed + e.velX) * dt;
-      const candZ = e.z + (wishZ * moveSpeed + e.velZ) * dt;
+      // Soft separation so enemies stay clearly readable and don't stack into one dark blob
+      let sepX = 0;
+      let sepZ = 0;
+      if (e.state !== 'PATROL') {
+        for (let j = 0; j < this.enemies.length; j++) {
+          if (j === i) continue;
+          const other = this.enemies[j];
+          if (other.state === 'DEAD') continue;
+          const sx = e.x - other.x;
+          const sz = e.z - other.z;
+          const sDistSq = sx * sx + sz * sz;
+          const minSep = (e.spec.scale + other.spec.scale) * 1.15;
+          if (sDistSq > 0.0001 && sDistSq < minSep * minSep) {
+            const sDist = Math.sqrt(sDistSq);
+            const push = (minSep - sDist) * 2.2;
+            sepX += (sx / sDist) * push;
+            sepZ += (sz / sDist) * push;
+          }
+        }
+      }
+
+      const candX = e.x + (wishX * moveSpeed + e.velX + sepX) * dt;
+      const candZ = e.z + (wishZ * moveSpeed + e.velZ + sepZ) * dt;
       const surface = this.openWorld.sampleSurface(candX, candZ, e.y + 0.5);
       if (!surface.isBlockedDeepWater && surface.groundY - e.y <= 1.0) {
         const col = this.openWorld.resolveCollision(candX, candZ, surface.groundY, 0.55 * e.spec.scale);

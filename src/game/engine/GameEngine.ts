@@ -84,9 +84,17 @@ export class GameEngine {
   private particleUploadAccum = 0;
   private cameraShakeTimer = 0;
   private isSoftwareGl = false;
+  private isLowEndDevice = false;
+  private qualityTier: 0 | 1 | 2 = 0;
+  private currentPixelRatio = 1;
+  private resizeObserver: ResizeObserver | null = null;
   private avgFrameMs = 16.6;
   private lowFpsAccum = 0;
   private autoDisabledShadows = false;
+  private isTabHidden = false;
+  private pausedRenderAccum = 0;
+  private hasRenderedPausedFrame = false;
+  private lastGameStateForLoop: GameState = 'LOADING';
 
   // Unified Atmosphere & Dual World Groups
   private skySystem!: SkyAndWaterSystem;
@@ -118,6 +126,7 @@ export class GameEngine {
   private isJumping: boolean = false;
   private jumpVelocity: number = 0;
   private jumpBufferTimer: number = 0;
+  private coyoteTimer: number = 0;
   private readonly gravity: number = 24.0;
   private readonly jumpForce: number = 9.8;
 
@@ -137,6 +146,9 @@ export class GameEngine {
   private runScore: number = 0;
   private bestScore: number = 0;
   private bestDistance: number = 0;
+  private coinStreak: number = 0;
+  private coinStreakTimer: number = 0;
+  private nextMilestoneDist: number = 250;
   private lastReportedStats = { distance: -1, score: -1, coins: -1, speed: -1 };
   private statsSyncAccumulator: number = 0;
 
@@ -179,6 +191,11 @@ export class GameEngine {
   private activeJunction: JunctionOffer | null = null;
   private junctionTriggeredRouteKey: string = '';
   private junctionPickCursor: number = 0;
+  private junctionCycleCount: number = 0;
+  private previousRouteId: RunnerRouteId = 'JUNGLE';
+  private isSwimming: boolean = false;
+  private swimSplashTimer: number = 0;
+  private uTurnAnimTimer: number = 0;
   private routeBannerMessage: string | null = null;
   private routeBannerTimer: number = 0;
   private routeSyncAccumulator: number = 0;
@@ -200,6 +217,7 @@ export class GameEngine {
   private exploreVelY = 0;
   private exploreIsGrounded = true;
   private exploreLandingTimer = 0;
+  private runnerLandingTimer = 0;
   private exploreCharYaw = 0;
   private exploreCamYaw = 0; // 0 looks along +Z (South toward Golden Coral Beach & Ocean!)
   private exploreCamPitch = 0.26;
@@ -276,22 +294,44 @@ export class GameEngine {
       return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
     })();
 
+    this.isLowEndDevice = (() => {
+      const nav = navigator as Navigator & { deviceMemory?: number };
+      const cores = nav.hardwareConcurrency ?? 8;
+      const mem = nav.deviceMemory ?? 8;
+      return cores <= 4 || mem <= 4;
+    })();
+
+    this.qualityTier = this.isSoftwareGl ? 2 : this.isLowEndDevice ? 1 : 0;
+    this.particleCount = this.qualityTier === 0 ? 64 : this.qualityTier === 1 ? 36 : 20;
+
+    // Crisp pixel ratio on phones, tablets & laptops without wasteful 3x fill-rate lag
+    const dpr = window.devicePixelRatio || 1;
+    this.currentPixelRatio = this.isSoftwareGl
+      ? 1
+      : this.isLowEndDevice
+      ? 1
+      : Math.min(dpr, 1.5);
+
     this.renderer = new THREE.WebGLRenderer({
-      antialias: !this.isSoftwareGl,
+      antialias: !this.isSoftwareGl && !this.isLowEndDevice,
       alpha: false,
       powerPreference: 'high-performance',
     });
-    this.renderer.setSize(this.container.clientWidth || 800, this.container.clientHeight || 600);
-    // Cap pixel ratio at 1.0 to eliminate high-DPI fragment fill-rate lag while preserving antialiasing on hardware GPUs
-    this.renderer.setPixelRatio(1);
+    this.renderer.setPixelRatio(this.currentPixelRatio);
+    this.renderer.setSize(this.container.clientWidth || 800, this.container.clientHeight || 600, false);
+    this.renderer.domElement.style.width = '100%';
+    this.renderer.domElement.style.height = '100%';
+    this.renderer.domElement.style.display = 'block';
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.15;
-    this.renderer.shadowMap.enabled = !this.isSoftwareGl;
+    this.renderer.shadowMap.enabled = !this.isSoftwareGl && !this.isLowEndDevice;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.autoDisabledShadows = !this.renderer.shadowMap.enabled;
     this.container.appendChild(this.renderer.domElement);
 
-    setTextureMaxAnisotropy(this.renderer.capabilities.getMaxAnisotropy());
+    const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
+    setTextureMaxAnisotropy(this.isLowEndDevice ? Math.min(2, maxAniso) : Math.min(4, maxAniso));
 
     this.scene = new THREE.Scene();
     this.scene.fog = new THREE.FogExp2(0xa6d8f5, 0.0055);
@@ -312,7 +352,7 @@ export class GameEngine {
     // 1. Dynamic Sun / Moon Directional Light with Crisp Fast Shadows
     this.dirLight = new THREE.DirectionalLight(0xfff9e6, 2.85);
     this.dirLight.position.set(18, 34, 14);
-    this.dirLight.castShadow = !this.isSoftwareGl;
+    this.dirLight.castShadow = !this.isSoftwareGl && !this.isLowEndDevice;
     const shadowSize = 512;
     this.dirLight.shadow.mapSize.width = shadowSize;
     this.dirLight.shadow.mapSize.height = shadowSize;
@@ -345,13 +385,39 @@ export class GameEngine {
     // 5. Floating Atmospheric Sunbeam Dust Motes & Night Fireflies
     this.initAmbientParticles();
 
-    const aspect = (this.container.clientWidth || 800) / (this.container.clientHeight || 600);
-    this.camera = new THREE.PerspectiveCamera(65, aspect, 0.2, 360);
+    const initW = this.container.clientWidth || 800;
+    const initH = this.container.clientHeight || 600;
+    const aspect = initW / Math.max(1, initH);
+    this.camera = new THREE.PerspectiveCamera(this.computeResponsiveFov(aspect), aspect, 0.2, 360);
     this.camera.position.set(0, 3.8, -5.8);
     this.camera.lookAt(0, 1.4, 6.0);
 
     window.addEventListener('resize', this.onWindowResize);
+    window.addEventListener('orientationchange', this.onWindowResize);
+    window.visualViewport?.addEventListener('resize', this.onWindowResize);
+    document.addEventListener('visibilitychange', this.onVisibilityChange);
+    if (typeof ResizeObserver !== 'undefined') {
+      this.resizeObserver = new ResizeObserver(() => this.onWindowResize());
+      this.resizeObserver.observe(this.container);
+    }
   }
+
+  private computeResponsiveFov(aspect: number): number {
+    // Slightly widen FOV on narrow portrait phones so all 3 runner lanes stay clearly visible
+    if (aspect < 0.85) {
+      return Math.min(84, Math.max(65, Math.round(65 * (0.88 / Math.max(0.55, aspect)))));
+    }
+    return 65;
+  }
+
+  private onVisibilityChange = () => {
+    this.isTabHidden = document.hidden;
+    if (!this.isTabHidden) {
+      // Reset delta spike when returning to tab or unlocking phone
+      this.clock.getDelta();
+      this.hasRenderedPausedFrame = false;
+    }
+  };
 
   private initAmbientParticles() {
     const positions = new Float32Array(this.particleCount * 3);
@@ -406,7 +472,7 @@ export class GameEngine {
       }
     }
     this.particleUploadAccum += dt;
-    if (this.particleUploadAccum >= 0.033) {
+    if (this.particleUploadAccum >= 0.05) {
       this.particleUploadAccum = 0;
       posAttr.needsUpdate = true;
     }
@@ -415,10 +481,15 @@ export class GameEngine {
   private onWindowResize = () => {
     if (!this.container || !this.renderer || !this.camera) return;
     const width = Math.max(1, this.container.clientWidth);
-    const height = Math.max(1, this.container.clientHeight);
-    this.camera.aspect = width / height;
+    const vpH = window.visualViewport?.height;
+    const containerH = this.container.clientHeight;
+    const height = Math.max(1, vpH && vpH > 0 ? Math.min(containerH || vpH, Math.round(vpH)) : containerH);
+    const aspect = width / height;
+    this.camera.aspect = aspect;
+    this.camera.fov = this.computeResponsiveFov(aspect);
     this.camera.updateProjectionMatrix();
-    this.renderer.setSize(width, height);
+    this.renderer.setSize(width, height, false);
+    this.hasRenderedPausedFrame = false;
   };
 
   private initOpenWorld() {
@@ -561,24 +632,25 @@ export class GameEngine {
     this.syncRouteProgression(0, true);
   }
 
-  private buildJunctionOptions(currentRoute: RunnerRouteId): [JunctionOption, JunctionOption, JunctionOption] {
+  private buildJunctionOffer(currentRoute: RunnerRouteId): JunctionOffer {
     const straightId = RUNNER_ROUTE_META[currentRoute].nextRouteId;
     const featuredPool: RunnerRouteId[] = [
+      'WATER_ROUTE',
+      'TWO_WAY',
+      'THREE_WAY',
+      'UTURN_ROAD',
       'RIVER_LOG',
       'YELLOW_BRICK',
       'SUNLIT_TRAIL',
-      'WATER_ROUTE',
       'TRAIN_ROUTE',
-      'TWO_WAY',
-      'THREE_WAY',
+      'WATER_BRIDGE',
+      'OCEAN',
       'TUNNEL',
+      'FOREST',
       'DESERT_CANYON',
       'ICE_GLACIER',
       'VOLCANO_LAVA',
-      'WATER_BRIDGE',
-      'OCEAN',
       'MOUNTAIN',
-      'FOREST',
       'JUNGLE',
     ];
 
@@ -590,17 +662,141 @@ export class GameEngine {
           return candidate;
         }
       }
-      return RUNNER_ROUTE_ORDER.find((r) => !exclude.includes(r)) ?? 'JUNGLE';
+      return RUNNER_ROUTE_ORDER.find((r) => !exclude.includes(r)) ?? 'WATER_ROUTE';
     };
 
-    const leftId = pickDistinct([currentRoute, straightId]);
-    const rightId = pickDistinct([currentRoute, straightId, leftId]);
+    const cycleSlot = this.junctionCycleCount % 3;
+    this.junctionCycleCount++;
+    const maxTime = 5.0;
 
-    return [
-      { direction: 'LEFT', routeId: leftId, routeName: RUNNER_ROUTE_META[leftId].routeName, keyHint: '←' },
-      { direction: 'STRAIGHT', routeId: straightId, routeName: RUNNER_ROUTE_META[straightId].routeName, keyHint: '↑' },
-      { direction: 'RIGHT', routeId: rightId, routeName: RUNNER_ROUTE_META[rightId].routeName, keyHint: '→' },
-    ];
+    // Slot 0: 2-Way Fork (matches uploaded Picture 1: 01 Red LEFT | 02 Green RIGHT) + U-Turn option
+    if (cycleSlot === 0) {
+      const leftId =
+        currentRoute !== 'WATER_ROUTE' && this.junctionCycleCount <= 2
+          ? 'WATER_ROUTE'
+          : pickDistinct([currentRoute]);
+      const rightId = pickDistinct([currentRoute, leftId]);
+      const uTurnTarget = this.previousRouteId !== currentRoute ? this.previousRouteId : 'UTURN_ROAD';
+      return {
+        active: true,
+        junctionType: 'TWO_WAY',
+        chosenDirection: null,
+        timeRemaining: maxTime,
+        maxTime,
+        options: [
+          {
+            direction: 'LEFT',
+            routeId: leftId,
+            routeName: RUNNER_ROUTE_META[leftId].routeName,
+            keyHint: '1',
+            badge: '01',
+            badgeColor: 'RED',
+          },
+          {
+            direction: 'RIGHT',
+            routeId: rightId,
+            routeName: RUNNER_ROUTE_META[rightId].routeName,
+            keyHint: '2',
+            badge: '02',
+            badgeColor: 'GREEN',
+          },
+          {
+            direction: 'UTURN',
+            routeId: uTurnTarget,
+            routeName: RUNNER_ROUTE_META[uTurnTarget].routeName,
+            keyHint: 'U',
+            badge: '↺',
+            badgeColor: 'AMBER',
+          },
+        ],
+      };
+    }
+
+    // Slot 1: 3-Way Fork (matches uploaded Picture 2: 01 Red LEFT | 02 Orange STRAIGHT | 03 Green RIGHT) + U-Turn option
+    if (cycleSlot === 1) {
+      const leftId = pickDistinct([currentRoute, straightId]);
+      const rightId = pickDistinct([currentRoute, straightId, leftId]);
+      const uTurnTarget = 'UTURN_ROAD';
+      return {
+        active: true,
+        junctionType: 'THREE_WAY',
+        chosenDirection: null,
+        timeRemaining: maxTime,
+        maxTime,
+        options: [
+          {
+            direction: 'LEFT',
+            routeId: leftId,
+            routeName: RUNNER_ROUTE_META[leftId].routeName,
+            keyHint: '1',
+            badge: '01',
+            badgeColor: 'RED',
+          },
+          {
+            direction: 'STRAIGHT',
+            routeId: straightId,
+            routeName: RUNNER_ROUTE_META[straightId].routeName,
+            keyHint: '2',
+            badge: '02',
+            badgeColor: 'ORANGE',
+          },
+          {
+            direction: 'RIGHT',
+            routeId: rightId,
+            routeName: RUNNER_ROUTE_META[rightId].routeName,
+            keyHint: '3',
+            badge: '03',
+            badgeColor: 'GREEN',
+          },
+          {
+            direction: 'UTURN',
+            routeId: uTurnTarget,
+            routeName: RUNNER_ROUTE_META[uTurnTarget].routeName,
+            keyHint: 'U',
+            badge: '↺',
+            badgeColor: 'AMBER',
+          },
+        ],
+      };
+    }
+
+    // Slot 2: Featured U-Turn + 2-Way choice so U-Turn & Water Route repeat often
+    const uTurnTarget = currentRoute === 'WATER_ROUTE' ? 'TWO_WAY' : 'WATER_ROUTE';
+    const leftId = pickDistinct([currentRoute, uTurnTarget]);
+    const rightId = pickDistinct([currentRoute, uTurnTarget, leftId]);
+    return {
+      active: true,
+      junctionType: 'UTURN',
+      chosenDirection: null,
+      timeRemaining: maxTime,
+      maxTime,
+      options: [
+        {
+          direction: 'LEFT',
+          routeId: leftId,
+          routeName: RUNNER_ROUTE_META[leftId].routeName,
+          keyHint: '1',
+          badge: '01',
+          badgeColor: 'RED',
+        },
+        {
+          direction: 'RIGHT',
+          routeId: rightId,
+          routeName: RUNNER_ROUTE_META[rightId].routeName,
+          keyHint: '2',
+          badge: '02',
+          badgeColor: 'GREEN',
+        },
+        {
+          direction: 'UTURN',
+          routeId: uTurnTarget,
+          routeName: RUNNER_ROUTE_META[uTurnTarget].routeName,
+          keyHint: 'U',
+          badge: '↺',
+          badgeColor: 'AMBER',
+        },
+      ],
+    };
   }
 
   public chooseJunctionDirection(dir: JunctionDirection, allowOverride: boolean = true) {
@@ -617,6 +813,23 @@ export class GameEngine {
     };
     this.queuedNextRouteId = chosen.routeId;
 
+    // Physically guide the runner toward the chosen branch side (or trigger smooth 180° U-Turn swoosh!)
+    if (dir === 'LEFT') {
+      this.playerLane = -1;
+      this.targetX = laneToWorldX(-1);
+    } else if (dir === 'STRAIGHT') {
+      this.playerLane = 0;
+      this.targetX = laneToWorldX(0);
+    } else if (dir === 'RIGHT') {
+      this.playerLane = 1;
+      this.targetX = laneToWorldX(1);
+    } else if (dir === 'UTURN') {
+      this.uTurnAnimTimer = 0.68;
+      this.invulnerableTimer = Math.max(this.invulnerableTimer, 1.0);
+      this.playerLane = 0;
+      this.targetX = 0;
+    }
+
     // Smoothly align upcoming next-route segments (never touching current route under the player, zero position reset)
     const activeRoute = this.currentRouteId;
     let firstNextIdx = -1;
@@ -626,7 +839,7 @@ export class GameEngine {
 
     for (let k = 0; k < sorted.length; k++) {
       const { seg } = sorted[k];
-      if (seg.segmentZ > this.playerZ + this.segmentLength * 0.72 && seg.routeId !== activeRoute) {
+      if (seg.segmentZ > this.playerZ + this.segmentLength * 0.68 && seg.routeId !== activeRoute) {
         firstNextIdx = k;
         break;
       }
@@ -661,8 +874,11 @@ export class GameEngine {
       this.queuedNextRouteId = null;
     }
 
-    this.routeBannerMessage = `BRANCHING ${dir}: ${chosen.routeName.toUpperCase()}`;
-    this.routeBannerTimer = 2.0;
+    this.routeBannerMessage =
+      dir === 'UTURN'
+        ? `↺ U-TURN TO ${chosen.routeName.toUpperCase()}!`
+        : `TAKING ${dir}: ${chosen.routeName.toUpperCase()}`;
+    this.routeBannerTimer = 2.2;
     SoundEffects.playPowerUp();
     this.syncRouteProgression(0, true);
   }
@@ -779,6 +995,11 @@ export class GameEngine {
     this.queuedNextRouteId = null;
     this.activeJunction = null;
     this.junctionTriggeredRouteKey = '';
+    this.junctionCycleCount = 0;
+    this.previousRouteId = initialRoute;
+    this.isSwimming = initialRoute === 'WATER_ROUTE';
+    this.swimSplashTimer = 0;
+    this.uTurnAnimTimer = 0;
     this.routeBannerMessage = this.lockSelectedRoute
       ? `${initialMeta.routeName.toUpperCase()} (LOCKED)`
       : `ENTERING ${initialMeta.routeName.toUpperCase()}`;
@@ -872,22 +1093,33 @@ export class GameEngine {
     }
 
     if (activeSeg.routeId !== this.currentRouteId) {
+      this.previousRouteId = this.currentRouteId;
       this.currentRouteId = activeSeg.routeId;
       const meta = RUNNER_ROUTE_META[this.currentRouteId];
       this.routeBannerMessage =
-        this.currentRouteId === 'WATER_BRIDGE'
+        this.currentRouteId === 'WATER_ROUTE'
+          ? 'SWIMMING WATER ROUTE! SLIDE TO DIVE'
+          : this.currentRouteId === 'UTURN_ROAD'
+          ? '↺ U-TURN LOOP ROAD AHEAD!'
+          : this.currentRouteId === 'TWO_WAY'
+          ? '01 LEFT  |  02 RIGHT FORK!'
+          : this.currentRouteId === 'THREE_WAY'
+          ? '01 LEFT | 02 STRAIGHT | 03 RIGHT!'
+          : this.currentRouteId === 'WATER_BRIDGE'
           ? 'CROSSING WATER BRIDGE'
           : this.currentRouteId === 'TRAIN_ROUTE'
           ? 'WATCH FOR TRAINS!'
           : `ENTERING ${meta.routeName.toUpperCase()}`;
-      this.routeBannerTimer = 2.4;
+      this.routeBannerTimer = 2.6;
       if (this.currentRouteId === 'TRAIN_ROUTE') {
         SoundEffects.playTrainHorn();
+      } else if (this.currentRouteId === 'WATER_ROUTE') {
+        SoundEffects.playFootstep('WATER');
       }
       force = true;
     }
 
-    // Trigger live 3-way junction choice while running in the current route (endless branching loop)
+    // Trigger repeating 2-Way / 3-Way / U-Turn road choice offers in every route
     const routeKey = `${activeSeg.routeId}_${Math.round(activeSeg.segmentZ)}`;
     if (
       !this.lockSelectedRoute &&
@@ -896,14 +1128,7 @@ export class GameEngine {
       routeKey !== this.junctionTriggeredRouteKey
     ) {
       this.junctionTriggeredRouteKey = routeKey;
-      const maxTime = 3.2;
-      this.activeJunction = {
-        active: true,
-        chosenDirection: null,
-        timeRemaining: maxTime,
-        maxTime,
-        options: this.buildJunctionOptions(activeSeg.routeId),
-      };
+      this.activeJunction = this.buildJunctionOffer(activeSeg.routeId);
       force = true;
     }
 
@@ -944,6 +1169,7 @@ export class GameEngine {
         nextRouteName,
         progress,
         bannerMessage: this.routeBannerMessage,
+        isSwimming: this.isSwimming,
         junction: this.activeJunction ? { ...this.activeJunction } : null,
       });
     }
@@ -963,7 +1189,7 @@ export class GameEngine {
       if (r < 0.85) return 'TOTEM_LANE';
       return 'BOULDER_LANE';
     }
-    if (routeId === 'TWO_WAY' || routeId === 'THREE_WAY') {
+    if (routeId === 'TWO_WAY' || routeId === 'THREE_WAY' || routeId === 'UTURN_ROAD') {
       if (r < 0.36) return 'HURDLE_LOW';
       if (r < 0.68) return 'ARCH_HIGH';
       return 'BOULDER_LANE';
@@ -1317,19 +1543,26 @@ export class GameEngine {
     this.isJumping = false;
     this.jumpVelocity = 0;
     this.jumpBufferTimer = 0;
+    this.coyoteTimer = 0;
     this.isSliding = false;
     this.slideTimer = 0;
+    this.isSwimming = false;
+    this.swimSplashTimer = 0;
+    this.uTurnAnimTimer = 0;
     this.currentSpeed = this.baseSpeed;
     this.runDistance = 0;
     this.runCoins = 0;
     this.runScore = 0;
+    this.coinStreak = 0;
+    this.coinStreakTimer = 0;
+    this.nextMilestoneDist = 250;
     this.activePowerUps.clear();
     this.invulnerableTimer = 0;
 
-    // Reset Beast to menacing close-attack start position
-    this.isBeastChasing = true;
-    this.beastChaseTimer = this.beastChaseDuration;
-    this.beastOffsetZ = -2.1;
+    // Start Beast visibly prowling behind the hero without unfair instant-death on the very first stumble
+    this.isBeastChasing = false;
+    this.beastChaseTimer = 0;
+    this.beastOffsetZ = -4.2;
     this.beastX = 0;
     this.wallHitCount = 0;
     this.wallHitResetTimer = 0;
@@ -1340,6 +1573,7 @@ export class GameEngine {
     if (this.playerInstance) {
       this.playerInstance.group.position.set(0, 0, 0);
       this.playerInstance.group.rotation.set(0, 0, 0);
+      this.playerInstance.group.visible = true;
       this.playerInstance.setShieldActive(false);
     }
 
@@ -1448,38 +1682,15 @@ export class GameEngine {
 
   private handleSideWallHit(side: 'LEFT' | 'RIGHT') {
     if (this.wallHitCooldown > 0) return;
-    this.wallHitCooldown = 0.45;
+    this.wallHitCooldown = 0.28;
+    // Soft cushion nudge on outer boundary so frantic mobile swiping never causes an unfair wall-death
     this.playerX = THREE.MathUtils.clamp(
-      this.playerX + (side === 'LEFT' ? 0.62 : -0.62),
+      this.playerX + (side === 'LEFT' ? 0.28 : -0.28),
       -2.85,
       2.85
     );
-    this.cameraShakeTimer = 0.25;
-    SoundEffects.playWallHit();
-
-    this.wallHitCount += 1;
-    this.wallHitResetTimer = 6.5;
-
-    if (this.wallHitCount === 1) {
-      if (this.isBeastChasing) {
-        this.beastChaseTimer = this.beastChaseDuration;
-        this.beastOffsetZ = Math.max(this.beastOffsetZ, -1.9);
-        this.setBeastBanner('WALL HIT (1/2) — BEAST RIGHT BEHIND YOU!', 2.6);
-      } else {
-        this.beastOffsetZ = -4.2;
-        this.setBeastBanner('WALL HIT (1/2) — HIT AGAIN & BEAST FOLLOWS!', 3.0);
-      }
-      this.syncBeastState();
-    } else if (this.wallHitCount === 2) {
-      this.isBeastChasing = true;
-      this.beastChaseTimer = this.beastChaseDuration;
-      this.beastOffsetZ = -1.95;
-      SoundEffects.playBeastRoar();
-      this.setBeastBanner('2x WALL HIT! DANGEROUS BEAST FOLLOWING AGAIN!', 3.5);
-      this.syncBeastState();
-    } else if (this.wallHitCount >= 3 && this.isBeastChasing) {
-      this.triggerBeastCatch();
-    }
+    this.cameraShakeTimer = 0.08;
+    SoundEffects.playFootstep('STONE');
   }
 
   private setBeastBanner(msg: string, durationSec: number = 3.0) {
@@ -1503,15 +1714,16 @@ export class GameEngine {
       return;
     }
     if (this.gameState !== 'PLAYING') return;
-    if (!this.isJumping) {
+    if (!this.isJumping || this.coyoteTimer > 0) {
       this.isJumping = true;
+      this.coyoteTimer = 0;
       this.jumpVelocity = this.jumpForce;
       this.jumpBufferTimer = 0;
       this.isSliding = false;
       SoundEffects.playJump();
     } else {
-      // Buffer jump input for 0.14s so pressing jump right before landing fires seamlessly
-      this.jumpBufferTimer = 0.14;
+      // Buffer jump input for 0.16s so pressing jump right before landing fires seamlessly
+      this.jumpBufferTimer = 0.16;
     }
   }
 
@@ -1604,6 +1816,14 @@ export class GameEngine {
     this.syncExploreState();
   }
 
+  public setExploreSprintMode(sprinting: boolean) {
+    this.exploreSprintToggle = sprinting;
+    if (!sprinting) {
+      this.exploreInput.sprint = false;
+    }
+    this.syncExploreState();
+  }
+
   public exploreJump() {
     if (this.gameState !== 'EXPLORING' || this.isBattleDying) return;
     if (this.exploreIsGrounded) {
@@ -1659,9 +1879,18 @@ export class GameEngine {
   }
 
   public orbitExploreCamera(deltaX: number, deltaY: number) {
-    if (this.gameState !== 'EXPLORING') return;
-    this.exploreCamYaw -= deltaX * 0.0055;
+    if (this.gameState !== 'EXPLORING' || this.isBattleDying) return;
+    const yawDelta = deltaX * 0.006;
+    this.exploreCamYaw -= yawDelta;
     this.exploreCamPitch = Math.max(0.08, Math.min(0.82, this.exploreCamPitch + deltaY * 0.0042));
+
+    // Align the character's facing direction with screen movement when turning (idle or running forward)
+    if (!this.exploreInput.left && !this.exploreInput.right && !this.exploreInput.backward) {
+      this.exploreCharYaw = this.exploreCamYaw;
+      if (this.playerInstance) {
+        this.playerInstance.group.rotation.y = this.exploreCharYaw;
+      }
+    }
   }
 
   public triggerExploreInteract() {
@@ -1969,7 +2198,7 @@ export class GameEngine {
             const status = gl.clientWaitSync(sync, 0, 0);
             if (status === gl.ALREADY_SIGNALED || status === gl.CONDITION_SATISFIED) {
               gl.deleteSync(sync);
-              this.loopTimerId = window.setTimeout(cb, 32);
+              this.loopTimerId = window.setTimeout(cb, 80);
             } else {
               this.loopTimerId = window.setTimeout(poll, 6);
             }
@@ -1983,29 +2212,64 @@ export class GameEngine {
 
     const tick = () => {
       if (this.isDisposed) return;
+
+      // Skip all GPU & CPU simulation work while browser tab/app is hidden in the background
+      if (this.isTabHidden) {
+        this.loopTimerId = window.setTimeout(tick, 250);
+        return;
+      }
+
       const rawDelta = this.clock.getDelta();
       const dt = Math.min(rawDelta, 0.05);
       const time = this.clock.getElapsedTime();
 
+      if (this.gameState !== this.lastGameStateForLoop) {
+        this.lastGameStateForLoop = this.gameState;
+        this.hasRenderedPausedFrame = false;
+      }
+
+      // On PAUSED or GAME_OVER, keep a static rendered frame without burning CPU/GPU at 60Hz
+      if (this.gameState === 'PAUSED' || this.gameState === 'GAME_OVER') {
+        if (!this.hasRenderedPausedFrame) {
+          this.render();
+          this.hasRenderedPausedFrame = true;
+        }
+        this.pausedRenderAccum += dt;
+        this.loopTimerId = window.setTimeout(tick, 120);
+        return;
+      }
+
       this.update(dt, time);
       this.render();
 
-      // Adaptive FPS governor: automatically disable dynamic shadow pass on sustained low FPS (<41 FPS for 0.85s)
+      // Multi-stage Adaptive FPS governor for mobile, tablet, laptop & PC:
+      // Stage 1 (<42 FPS): disable dynamic shadows
+      // Stage 2 (<32 FPS): scale pixel ratio down to 0.85, shorten far plane & hide dust particles
       if (
         !this.isSoftwareGl &&
-        !this.autoDisabledShadows &&
         (this.gameState === 'PLAYING' || this.gameState === 'EXPLORING') &&
         rawDelta > 0 &&
         rawDelta < 0.25
       ) {
         const frameMs = rawDelta * 1000;
         this.avgFrameMs = this.avgFrameMs * 0.9 + frameMs * 0.1;
-        if (this.avgFrameMs > 24) {
+        if (this.avgFrameMs > 23.5) {
           this.lowFpsAccum += rawDelta;
-          if (this.lowFpsAccum >= 0.85) {
+          if (!this.autoDisabledShadows && this.lowFpsAccum >= 0.7) {
             this.autoDisabledShadows = true;
+            this.qualityTier = Math.max(this.qualityTier, 1) as 0 | 1 | 2;
             this.dirLight.castShadow = false;
             this.renderer.shadowMap.enabled = false;
+            this.lowFpsAccum = 0;
+          } else if (this.autoDisabledShadows && this.qualityTier < 2 && this.avgFrameMs > 30 && this.lowFpsAccum >= 1.1) {
+            this.qualityTier = 2;
+            if (this.currentPixelRatio > 0.85) {
+              this.currentPixelRatio = 0.85;
+              this.renderer.setPixelRatio(this.currentPixelRatio);
+            }
+            if (this.ambientParticles) {
+              this.ambientParticles.visible = false;
+            }
           }
         } else {
           this.lowFpsAccum = Math.max(0, this.lowFpsAccum - rawDelta * 0.5);
@@ -2035,7 +2299,13 @@ export class GameEngine {
     const isExploring = this.gameState === 'EXPLORING';
     const isMenuVista = this.gameState === 'MAIN_MENU';
     const isRunnerActive = !isExploring && !isMenuVista;
-    const desiredFar = isRunnerActive ? 180 : 360;
+    const desiredFar = isRunnerActive
+      ? this.qualityTier === 2
+        ? 140
+        : 180
+      : this.qualityTier === 2
+      ? 240
+      : 360;
     if (this.camera.far !== desiredFar) {
       this.camera.far = desiredFar;
       this.camera.updateProjectionMatrix();
@@ -2076,7 +2346,9 @@ export class GameEngine {
       }
     }
 
-    this.updateAmbientParticles(dt, time);
+    if (this.ambientParticles?.visible) {
+      this.updateAmbientParticles(dt, time);
+    }
 
     // Modulate torchFillLight intensity instead of toggling .visible to prevent shader recompilation hitches
     const needsTorchLight =
@@ -2316,7 +2588,14 @@ export class GameEngine {
     this.playerInstance.group.rotation.set(0, this.exploreCharYaw, 0);
     const battleStats = this.battleWorld.getStats();
     this.playerInstance.setBlocking(battleStats.isBlocking);
-    this.playerInstance.animateLocomotion(time, locoMode, speedRatio, !this.exploreIsGrounded, landingFactor);
+    this.playerInstance.animateLocomotion(
+      time,
+      locoMode,
+      speedRatio,
+      !this.exploreIsGrounded,
+      landingFactor,
+      this.exploreVelY
+    );
 
     // 6b. Update Battle World 3D Enemies, Attacks, Parries & Hit Sparks
     const battleResult = this.battleWorld.update(
@@ -2379,13 +2658,15 @@ export class GameEngine {
       }
     }
 
-    // 8. Smooth Third-Person Orbit Camera with Ground & Water Clearance
-    const horizDist = Math.cos(this.exploreCamPitch) * this.exploreCamDist;
-    const vertDist = Math.sin(this.exploreCamPitch) * this.exploreCamDist;
+    // 8. Smooth Third-Person Orbit Camera with Ground & Water Clearance (Slightly wider on portrait phones)
+    const portraitBoost = this.camera.aspect < 0.85 ? (0.85 - Math.max(0.45, this.camera.aspect)) * 4.0 : 0;
+    const effectiveCamDist = this.exploreCamDist + portraitBoost;
+    const horizDist = Math.cos(this.exploreCamPitch) * effectiveCamDist;
+    const vertDist = Math.sin(this.exploreCamPitch) * effectiveCamDist;
     const desiredCamX = this.playerX - Math.sin(this.exploreCamYaw) * horizDist;
     const desiredCamZ = this.playerZ - Math.cos(this.exploreCamYaw) * horizDist;
     const camGround = this.openWorld.sampleSurface(desiredCamX, desiredCamZ, this.playerY + 4).groundY;
-    const desiredCamY = Math.max(camGround + 1.05, 1.15, this.playerY + 1.85 + vertDist);
+    const desiredCamY = Math.max(camGround + 1.05, 1.15, this.playerY + 1.85 + vertDist + portraitBoost * 0.25);
 
     this.camera.position.x = THREE.MathUtils.damp(this.camera.position.x, desiredCamX, 10.0, dt);
     this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, desiredCamY, 10.0, dt);
@@ -2476,24 +2757,43 @@ export class GameEngine {
       }
     }
 
+    if (this.coyoteTimer > 0) {
+      this.coyoteTimer = Math.max(0, this.coyoteTimer - dt);
+    }
+
     if (this.isJumping) {
       this.playerY += this.jumpVelocity * dt;
       this.jumpVelocity -= this.gravity * dt;
 
       if (this.playerY <= groundY) {
         this.playerY = groundY;
+        const impactVel = Math.abs(this.jumpVelocity);
         this.isJumping = false;
         this.jumpVelocity = 0;
+        if (impactVel > 4.0) {
+          this.runnerLandingTimer = 0.22;
+          SoundEffects.playLand();
+        }
         if (this.jumpBufferTimer > 0) {
           this.jumpBufferTimer = 0;
+          this.runnerLandingTimer = 0;
           this.isJumping = true;
           this.jumpVelocity = this.jumpForce;
           this.isSliding = false;
           SoundEffects.playJump();
         }
       }
+    } else if (this.playerY - groundY > 0.42) {
+      // Natural gravity drop when running off the end of a train roof + generous coyote-time jump
+      this.isJumping = true;
+      this.jumpVelocity = 0;
+      this.coyoteTimer = 0.12;
     } else {
       this.playerY = groundY;
+    }
+
+    if (this.runnerLandingTimer > 0) {
+      this.runnerLandingTimer = Math.max(0, this.runnerLandingTimer - dt);
     }
 
     if (this.isSliding) {
@@ -2504,7 +2804,34 @@ export class GameEngine {
     }
 
     if (this.invulnerableTimer > 0) {
-      this.invulnerableTimer -= dt;
+      this.invulnerableTimer = Math.max(0, this.invulnerableTimer - dt);
+      if (this.playerInstance) {
+        this.playerInstance.group.visible =
+          this.activePowerUps.has('SPEED_BOOST') ||
+          this.activePowerUps.has('SHIELD') ||
+          this.invulnerableTimer <= 0 ||
+          Math.sin(time * 36) > -0.35;
+      }
+    } else if (this.playerInstance && !this.playerInstance.group.visible) {
+      this.playerInstance.group.visible = true;
+    }
+
+    if (this.coinStreakTimer > 0) {
+      this.coinStreakTimer = Math.max(0, this.coinStreakTimer - dt);
+      if (this.coinStreakTimer === 0) {
+        this.coinStreak = 0;
+      }
+    }
+
+    // Distance milestone reward every 250m
+    if (this.runDistance >= this.nextMilestoneDist) {
+      const milestone = this.nextMilestoneDist;
+      this.nextMilestoneDist += 250;
+      this.runCoins += 10;
+      this.routeBannerMessage = `🏆 ${milestone}m MILESTONE! +10 GOLD`;
+      this.routeBannerTimer = 2.6;
+      SoundEffects.playVictoryWave();
+      this.syncRouteProgression(0, true);
     }
 
     if (this.activePowerUps.size > 0) {
@@ -2516,6 +2843,9 @@ export class GameEngine {
           expiredAny = true;
           if (type === 'SHIELD') {
             this.playerInstance.setShieldActive(false);
+          } else if (type === 'SPEED_BOOST') {
+            // Grant brief grace invulnerability so players never die unfairly when Boost ends
+            this.invulnerableTimer = Math.max(this.invulnerableTimer, 1.0);
           }
         }
       });
@@ -2526,13 +2856,43 @@ export class GameEngine {
       }
     }
 
+    // Water Route swimming state & gentle rhythmic swim splash audio
+    this.isSwimming = this.currentRouteId === 'WATER_ROUTE' && !this.isJumping;
+    if (this.isSwimming) {
+      this.swimSplashTimer -= dt;
+      if (this.swimSplashTimer <= 0) {
+        this.swimSplashTimer = this.isSliding ? 0.32 : 0.44;
+        SoundEffects.playFootstep('WATER');
+      }
+    } else {
+      this.swimSplashTimer = 0;
+    }
+
+    // Smooth 180-degree cinematic U-Turn swoosh rotation when picking a U-Turn road
+    let uTurnYaw = 0;
+    let uTurnCamShift = 0;
+    if (this.uTurnAnimTimer > 0) {
+      this.uTurnAnimTimer = Math.max(0, this.uTurnAnimTimer - dt);
+      const t = 1 - this.uTurnAnimTimer / 0.68;
+      uTurnYaw = Math.sin(t * Math.PI) * Math.PI * 0.42;
+      uTurnCamShift = Math.sin(t * Math.PI) * 1.45;
+    }
+
     const slopePitch = this.isJumping ? 0 : this.getTrackPitchAt(this.playerZ) * 0.55;
     this.playerInstance.group.position.set(this.playerX, this.playerY, this.playerZ);
     this.playerInstance.group.rotation.x = THREE.MathUtils.damp(this.playerInstance.group.rotation.x, slopePitch, 12.0, dt);
-    this.playerInstance.group.rotation.y = 0;
-    this.playerInstance.group.rotation.z = (this.targetX - this.playerX) * -0.08;
+    this.playerInstance.group.rotation.y = uTurnYaw;
+    this.playerInstance.group.rotation.z = (this.targetX - this.playerX) * -0.08 + uTurnCamShift * -0.14;
     const speedRatio = this.currentSpeed / this.baseSpeed;
-    this.playerInstance.animateRun(time, speedRatio, this.isJumping, this.isSliding);
+    this.playerInstance.animateRun(
+      time,
+      speedRatio,
+      this.isJumping,
+      this.isSliding,
+      this.jumpVelocity,
+      this.runnerLandingTimer / 0.22,
+      this.isSwimming
+    );
 
     this.updateBeastPursuit(dt, time, speedRatio);
 
@@ -2545,14 +2905,17 @@ export class GameEngine {
       shakeY = Math.cos(time * 68) * amp * 0.7;
     }
 
-    const camTargetX = THREE.MathUtils.damp(this.camera.position.x, this.playerX * 0.75, 8.0, dt);
+    // Slightly pull back and elevate camera on portrait phones so all 3 lanes sit clearly above touch buttons
+    const runnerPortraitPull =
+      this.camera.aspect < 0.85 ? (0.85 - Math.max(0.45, this.camera.aspect)) * 4.5 : 0;
+    const camTargetX = THREE.MathUtils.damp(this.camera.position.x, this.playerX * 0.75 + uTurnCamShift, 8.0, dt);
     const camTargetY = THREE.MathUtils.damp(
       this.camera.position.y,
-      groundY + 3.6 + Math.min(Math.max(0, this.playerY - groundY) * 0.4, 1.2),
+      groundY + 3.6 + runnerPortraitPull * 0.45 + Math.min(Math.max(0, this.playerY - groundY) * 0.4, 1.2),
       10.0,
       dt
     );
-    const camTargetZ = this.playerZ - 5.8;
+    const camTargetZ = this.playerZ - (5.8 + runnerPortraitPull);
     this.camLookY = THREE.MathUtils.damp(this.camLookY, groundY + 1.4, 10.0, dt);
 
     this.camera.position.set(camTargetX + shakeX, camTargetY + shakeY, camTargetZ);
@@ -2635,8 +2998,10 @@ export class GameEngine {
           coin.collected = true;
           seg.group.remove(coin.group);
           this.runCoins += 1;
+          this.coinStreak = Math.min(10, this.coinStreak + 1);
+          this.coinStreakTimer = 0.95;
           this.playerInstance?.triggerCoinCollect();
-          SoundEffects.playCoin();
+          SoundEffects.playCoin(this.coinStreak - 1);
         }
       }
 
@@ -2694,6 +3059,27 @@ export class GameEngine {
       }
     }
 
+    // Always reward Water Route deep pool swimming bonuses even when boosted or invulnerable
+    if (this.currentRouteId === 'WATER_ROUTE') {
+      for (const seg of this.segments) {
+        if (seg.routeId !== 'WATER_ROUTE') continue;
+        for (const obs of seg.obstacles) {
+          if (obs.passed || obs.type !== 'GAP_LANE') continue;
+          const worldZ = seg.segmentZ + obs.group.position.z;
+          const deltaZ = worldZ - this.playerZ;
+          const hitHalfZ = obs.halfLength ?? 1.2;
+          if (Math.abs(deltaZ) < hitHalfZ && Math.abs(this.playerX - laneToWorldX(obs.lane)) < 1.15) {
+            obs.passed = true;
+            this.runCoins += 1;
+            this.coinStreak = Math.min(10, this.coinStreak + 1);
+            this.coinStreakTimer = 0.95;
+            this.playerInstance?.triggerCoinCollect();
+            SoundEffects.playFootstep('WATER');
+          }
+        }
+      }
+    }
+
     if (this.activePowerUps.has('SPEED_BOOST') || this.invulnerableTimer > 0) {
       return;
     }
@@ -2719,6 +3105,13 @@ export class GameEngine {
             const deckY = seg.getDeckY(obs.group.position.z);
             const relY = this.playerY - deckY;
             let collisionHit = false;
+
+            if (seg.routeId === 'WATER_ROUTE' && this.isSliding && (obs.type === 'HURDLE_LOW' || obs.type === 'ARCH_HIGH')) {
+              // Dive-swimming underwater glides cleanly past water buoys & arches!
+              obs.passed = true;
+              SoundEffects.playFootstep('WATER');
+              continue;
+            }
 
             if (obs.type === 'HURDLE_LOW' || obs.type === 'GAP_LANE') {
               if (relY < 0.65) {
@@ -2832,6 +3225,10 @@ export class GameEngine {
       this.beastInstance.animateChase(this.clock.getElapsedTime(), 2.0, true);
     }
 
+    if (this.playerInstance) {
+      this.playerInstance.group.visible = true;
+    }
+
     SoundEffects.playBeastRoar();
     SoundEffects.playCrash();
     SoundEffects.stopJungleAmbient();
@@ -2899,6 +3296,13 @@ export class GameEngine {
       this.loopTimerId = null;
     }
     window.removeEventListener('resize', this.onWindowResize);
+    window.removeEventListener('orientationchange', this.onWindowResize);
+    window.visualViewport?.removeEventListener('resize', this.onWindowResize);
+    document.removeEventListener('visibilitychange', this.onVisibilityChange);
+    if (this.resizeObserver) {
+      this.resizeObserver.disconnect();
+      this.resizeObserver = null;
+    }
     SoundEffects.stopJungleAmbient();
     this.renderer.dispose();
     if (this.renderer.domElement && this.renderer.domElement.parentNode) {

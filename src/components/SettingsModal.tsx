@@ -1,6 +1,7 @@
 import React from 'react';
-import { X, Volume2, VolumeX, Sliders, RotateCcw } from 'lucide-react';
-import { SaveData } from '../types/game';
+import { X, Volume2, VolumeX, RotateCcw, Music } from 'lucide-react';
+import { RemixId, SaveData } from '../types/game';
+import { REMIX_TRACKS } from '../game/audio/SoundEffects';
 
 interface SettingsModalProps {
   saveData: SaveData;
@@ -18,8 +19,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [confirmReset, setConfirmReset] = React.useState(false);
 
   return (
-    <div className="absolute inset-0 bg-slate-950/85 flex items-center justify-center p-4 md:p-6 z-40 animate-fade-in select-none">
-      <div className="bg-slate-900 border-2 border-amber-500/40 rounded-3xl max-w-md w-full flex flex-col shadow-2xl overflow-hidden">
+    <div className="absolute inset-0 bg-slate-950/85 flex items-center justify-center p-3 sm:p-4 md:p-6 z-40 animate-fade-in select-none">
+      <div className="bg-slate-900 border-2 border-amber-500/40 rounded-3xl max-w-md w-full max-h-full flex flex-col shadow-2xl overflow-y-auto touch-pan-y overscroll-contain">
         {/* Header */}
         <div className="p-5 border-b border-slate-800 flex items-center justify-between">
           <div className="flex items-center gap-3">
@@ -83,10 +84,43 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             />
           </div>
 
+          {/* Music Remix Selector */}
+          <div className="flex flex-col gap-2">
+            <div className="flex items-center justify-between text-xs font-semibold">
+              <span className="text-slate-300 flex items-center gap-1.5">
+                <Music size={14} className="text-amber-400" />
+                Background Remix Track
+              </span>
+              <span className="font-mono text-emerald-400 text-[11px]">
+                {(REMIX_TRACKS.find((r) => r.id === saveData.settings.remixId) || REMIX_TRACKS[0]).bpm} BPM
+              </span>
+            </div>
+            <div className="grid grid-cols-2 gap-1.5">
+              {REMIX_TRACKS.map((track) => {
+                const isActive = (saveData.settings.remixId || 'JUNGLE_BASS') === track.id;
+                return (
+                  <button
+                    key={track.id}
+                    type="button"
+                    onClick={() => onUpdateSettings({ remixId: track.id as RemixId })}
+                    className={`touch-btn px-2.5 py-2 rounded-xl border text-left transition cursor-pointer ${
+                      isActive
+                        ? 'bg-amber-500/20 border-amber-400 text-white'
+                        : 'bg-slate-950/75 hover:bg-slate-800 border-slate-800 text-slate-300'
+                    }`}
+                  >
+                    <div className="text-[11px] font-extrabold truncate">{track.shortName}</div>
+                    <div className="text-[9.5px] font-mono text-slate-400">{track.bpm} BPM</div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           {/* Music Volume Slider */}
           <div className="flex flex-col gap-2">
             <div className="flex justify-between text-xs font-semibold">
-              <span className="text-slate-300">Jungle Ambient Rhythm Volume</span>
+              <span className="text-slate-300">Remix Music Volume</span>
               <span className="font-mono text-amber-400">{Math.round(saveData.settings.musicVolume * 100)}%</span>
             </div>
             <input

@@ -39,7 +39,7 @@ export const ShopModal: React.FC<ShopModalProps> = ({ saveData, onClose, onPurch
         </div>
 
         {/* Upgrade Cards List */}
-        <div className="p-5 overflow-y-auto flex flex-col gap-4">
+        <div className="p-5 overflow-y-auto touch-pan-y overscroll-contain flex flex-col gap-4">
           {UPGRADE_CONFIGS.map((up) => {
             const currentTier = saveData.upgrades[up.id as keyof typeof saveData.upgrades] || 1;
             const isMax = currentTier >= up.maxLevel;

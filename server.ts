@@ -1,9 +1,10 @@
 import 'dotenv/config';
 import express from 'express';
-import type { Request, Response } from 'express';
+import type { NextFunction, Request, Response } from 'express';
 import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
+import zlib from 'zlib';
 import { fileURLToPath } from 'url';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -27,7 +28,7 @@ async function getGeminiClient() {
 }
 
 // -------------------------------------------------------------
-// Persistent User Account Store & Cryptography Helpers
+// High-Concurrency In-Memory User Store + Async Atomic Persistence
 // -------------------------------------------------------------
 let DATA_DIR = path.join(__dirname, 'data');
 let USERS_FILE = path.join(DATA_DIR, 'users.json');
@@ -45,13 +46,20 @@ interface StoredUser {
   saveData?: Record<string, unknown>;
 }
 
+const usersById = new Map<string, StoredUser>();
+const userIdByEmail = new Map<string, string>();
+let usersLoaded = false;
+let usersDirty = false;
+let flushTimer: NodeJS.Timeout | null = null;
+let flushInFlight: Promise<void> | null = null;
+
 function ensureDataDir() {
   try {
     if (!fs.existsSync(DATA_DIR)) {
       fs.mkdirSync(DATA_DIR, { recursive: true });
     }
     if (!fs.existsSync(USERS_FILE)) {
-      fs.writeFileSync(USERS_FILE, JSON.stringify([], null, 2), 'utf-8');
+      fs.writeFileSync(USERS_FILE, '[]', 'utf-8');
     }
   } catch {
     // Fallback to writable /tmp directory on read-only container filesystems
@@ -61,31 +69,105 @@ function ensureDataDir() {
       fs.mkdirSync(DATA_DIR, { recursive: true });
     }
     if (!fs.existsSync(USERS_FILE)) {
-      fs.writeFileSync(USERS_FILE, JSON.stringify([], null, 2), 'utf-8');
+      fs.writeFileSync(USERS_FILE, '[]', 'utf-8');
     }
   }
 }
 
-function readUsers(): StoredUser[] {
+function loadUsersIntoMemory() {
+  if (usersLoaded) return;
+  usersLoaded = true;
   ensureDataDir();
   try {
     const raw = fs.readFileSync(USERS_FILE, 'utf-8');
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
+    if (Array.isArray(parsed)) {
+      for (const u of parsed as StoredUser[]) {
+        if (u && u.id && u.email) {
+          usersById.set(u.id, u);
+          userIdByEmail.set(u.email.toLowerCase(), u.id);
+        }
+      }
+    }
   } catch {
-    return [];
+    // Start with an empty store if file is unreadable
   }
 }
 
-function writeUsers(users: StoredUser[]) {
-  ensureDataDir();
-  fs.writeFileSync(USERS_FILE, JSON.stringify(users, null, 2), 'utf-8');
+function findUserById(id: string): StoredUser | undefined {
+  loadUsersIntoMemory();
+  return usersById.get(id);
 }
 
-function hashPassword(password: string, salt?: string): { hash: string; salt: string } {
+function findUserByEmail(email: string): StoredUser | undefined {
+  loadUsersIntoMemory();
+  const id = userIdByEmail.get(email.toLowerCase());
+  return id ? usersById.get(id) : undefined;
+}
+
+function upsertUser(user: StoredUser) {
+  loadUsersIntoMemory();
+  usersById.set(user.id, user);
+  userIdByEmail.set(user.email.toLowerCase(), user.id);
+  schedulePersistUsers();
+}
+
+async function flushUsersAsync(): Promise<void> {
+  if (!usersDirty) return;
+  if (flushInFlight) {
+    await flushInFlight;
+    if (!usersDirty) return;
+  }
+  usersDirty = false;
+  ensureDataDir();
+  const snapshot = JSON.stringify(Array.from(usersById.values()));
+  const tmpFile = `${USERS_FILE}.tmp`;
+  flushInFlight = (async () => {
+    try {
+      await fs.promises.writeFile(tmpFile, snapshot, 'utf-8');
+      await fs.promises.rename(tmpFile, USERS_FILE);
+    } catch {
+      // Mark dirty so next cycle retries
+      usersDirty = true;
+    } finally {
+      flushInFlight = null;
+    }
+  })();
+  await flushInFlight;
+}
+
+function schedulePersistUsers() {
+  usersDirty = true;
+  if (flushTimer) return;
+  flushTimer = setTimeout(() => {
+    flushTimer = null;
+    void flushUsersAsync();
+  }, 1500);
+  if (typeof flushTimer.unref === 'function') {
+    flushTimer.unref();
+  }
+}
+
+function scryptAsync(password: string, salt: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    crypto.scrypt(password, salt, 64, (err, derivedKey) => {
+      if (err) reject(err);
+      else resolve(derivedKey.toString('hex'));
+    });
+  });
+}
+
+async function hashPasswordAsync(password: string, salt?: string): Promise<{ hash: string; salt: string }> {
   const usedSalt = salt || crypto.randomBytes(16).toString('hex');
-  const derived = crypto.scryptSync(password, usedSalt, 64).toString('hex');
-  return { hash: derived, salt: usedSalt };
+  const hash = await scryptAsync(password, usedSalt);
+  return { hash, salt: usedSalt };
+}
+
+function safeEqualHex(a: string, b: string): boolean {
+  const bufA = Buffer.from(a, 'utf-8');
+  const bufB = Buffer.from(b, 'utf-8');
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
 }
 
 function createSessionToken(userId: string): string {
@@ -98,8 +180,9 @@ function createSessionToken(userId: string): string {
 function verifySessionToken(token?: string): string | null {
   if (!token || !token.includes('.')) return null;
   const [b64, sig] = token.split('.');
+  if (!b64 || !sig) return null;
   const expectedSig = crypto.createHmac('sha256', SESSION_SECRET).update(b64).digest('base64url');
-  if (sig !== expectedSig) return null;
+  if (!safeEqualHex(sig, expectedSig)) return null;
   try {
     const payload = JSON.parse(Buffer.from(b64, 'base64url').toString('utf-8'));
     if (!payload.uid || Date.now() > payload.exp) return null;
@@ -108,6 +191,46 @@ function verifySessionToken(token?: string): string | null {
     return null;
   }
 }
+
+// -------------------------------------------------------------
+// Lightweight Rate Limiter & Error-Healer Cache
+// -------------------------------------------------------------
+const rateBuckets = new Map<string, { count: number; resetAt: number }>();
+
+function createRateLimiter(maxRequests: number, windowMs: number) {
+  return (req: Request, res: Response, next: NextFunction) => {
+    const ip = req.ip || req.socket.remoteAddress || 'unknown';
+    const key = `${req.path}:${ip}`;
+    const now = Date.now();
+    let bucket = rateBuckets.get(key);
+    if (!bucket || now > bucket.resetAt) {
+      bucket = { count: 1, resetAt: now + windowMs };
+      rateBuckets.set(key, bucket);
+    } else {
+      bucket.count++;
+    }
+    if (bucket.count > maxRequests) {
+      res.status(429).json({ error: 'Too many requests. Please wait a moment and try again.' });
+      return;
+    }
+    next();
+  };
+}
+
+// Periodically prune expired rate-limit entries so memory stays bounded under high traffic
+const rateCleanupTimer = setInterval(() => {
+  const now = Date.now();
+  for (const [k, v] of rateBuckets) {
+    if (now > v.resetAt) rateBuckets.delete(k);
+  }
+}, 60_000);
+if (typeof rateCleanupTimer.unref === 'function') {
+  rateCleanupTimer.unref();
+}
+
+const healerCache = new Map<string, { expiresAt: number; payload: Record<string, unknown> }>();
+const HEALER_CACHE_TTL_MS = 5 * 60_000;
+const HEALER_CACHE_MAX = 200;
 
 function extractTokenFromReq(req: Request): string | null {
   const authHeader = req.headers.authorization;
@@ -194,10 +317,46 @@ function buildOAuthPopupCallbackHtml(payload: Record<string, unknown>): string {
 }
 
 async function startServer() {
+  loadUsersIntoMemory();
   const app = express();
   const PORT = Number(process.env.PORT) || 3000;
 
-  app.use(express.json({ limit: '1mb' }));
+  app.set('trust proxy', 1);
+  app.disable('x-powered-by');
+  app.use(express.json({ limit: '512kb' }));
+
+  // Lightweight gzip compression for JSON API responses >= 1KB (zero extra dependencies)
+  app.use('/api', (req, res, next) => {
+    const acceptEnc = String(req.headers['accept-encoding'] || '');
+    if (!acceptEnc.includes('gzip')) {
+      next();
+      return;
+    }
+    const origJson = res.json.bind(res);
+    res.json = ((body: unknown) => {
+      const jsonStr = JSON.stringify(body);
+      if (jsonStr.length < 1024) {
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        return res.send(jsonStr);
+      }
+      zlib.gzip(Buffer.from(jsonStr, 'utf-8'), (err, compressed) => {
+        if (err || res.headersSent) {
+          origJson(body);
+          return;
+        }
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.setHeader('Content-Encoding', 'gzip');
+        res.setHeader('Vary', 'Accept-Encoding');
+        res.end(compressed);
+      });
+      return res;
+    }) as typeof res.json;
+    next();
+  });
+
+  const authRateLimit = createRateLimiter(30, 60_000);
+  const syncRateLimit = createRateLimiter(60, 60_000);
+  const healerRateLimit = createRateLimiter(20, 60_000);
 
   // Fast health check endpoints for Cloud Run startup/liveness probes
   app.get(['/healthz', '/api/health'], (_req, res) => {
@@ -207,7 +366,7 @@ async function startServer() {
   // -------------------------------------------------------------
   // 1. Separate Email / Password Registration & Login Routes
   // -------------------------------------------------------------
-  app.post('/api/auth/register', (req, res) => {
+  app.post('/api/auth/register', authRateLimit, async (req, res) => {
     try {
       const { name, email, password, saveData } = req.body || {};
       const cleanEmail = String(email || '').trim().toLowerCase();
@@ -227,14 +386,12 @@ async function startServer() {
         return;
       }
 
-      const users = readUsers();
-      const existing = users.find((u) => u.email === cleanEmail);
-      if (existing) {
+      if (findUserByEmail(cleanEmail)) {
         res.status(409).json({ error: 'An account with this email already exists. Please sign in instead.' });
         return;
       }
 
-      const { hash, salt } = hashPassword(rawPassword);
+      const { hash, salt } = await hashPasswordAsync(rawPassword);
       const newUser: StoredUser = {
         id: `usr_${crypto.randomBytes(8).toString('hex')}`,
         name: cleanName.slice(0, 48),
@@ -246,8 +403,7 @@ async function startServer() {
         saveData: saveData && typeof saveData === 'object' ? saveData : undefined,
       };
 
-      users.push(newUser);
-      writeUsers(users);
+      upsertUser(newUser);
 
       const token = createSessionToken(newUser.id);
       setSessionCookie(res, token);
@@ -261,7 +417,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/auth/login', (req, res) => {
+  app.post('/api/auth/login', authRateLimit, async (req, res) => {
     try {
       const { email, password } = req.body || {};
       const cleanEmail = String(email || '').trim().toLowerCase();
@@ -272,15 +428,14 @@ async function startServer() {
         return;
       }
 
-      const users = readUsers();
-      const user = users.find((u) => u.email === cleanEmail);
+      const user = findUserByEmail(cleanEmail);
       if (!user || !user.passwordHash || !user.passwordSalt) {
         res.status(401).json({ error: 'Invalid email or password.' });
         return;
       }
 
-      const { hash } = hashPassword(rawPassword, user.passwordSalt);
-      if (hash !== user.passwordHash) {
+      const { hash } = await hashPasswordAsync(rawPassword, user.passwordSalt);
+      if (!safeEqualHex(hash, user.passwordHash)) {
         res.status(401).json({ error: 'Invalid email or password.' });
         return;
       }
@@ -304,8 +459,7 @@ async function startServer() {
       res.status(401).json({ user: null });
       return;
     }
-    const users = readUsers();
-    const user = users.find((u) => u.id === uid);
+    const user = findUserById(uid);
     if (!user) {
       res.status(401).json({ user: null });
       return;
@@ -313,7 +467,7 @@ async function startServer() {
     res.json({ user: sanitizeUser(user) });
   });
 
-  app.post('/api/auth/sync', (req, res) => {
+  app.post('/api/auth/sync', syncRateLimit, (req, res) => {
     const token = extractTokenFromReq(req);
     const uid = verifySessionToken(token || undefined);
     if (!uid) {
@@ -325,15 +479,14 @@ async function startServer() {
       res.status(400).json({ error: 'Invalid saveData payload' });
       return;
     }
-    const users = readUsers();
-    const idx = users.findIndex((u) => u.id === uid);
-    if (idx === -1) {
+    const user = findUserById(uid);
+    if (!user) {
       res.status(404).json({ error: 'User not found' });
       return;
     }
-    users[idx].saveData = saveData;
-    writeUsers(users);
-    res.json({ synced: true, user: sanitizeUser(users[idx]) });
+    user.saveData = saveData;
+    schedulePersistUsers();
+    res.json({ synced: true, user: sanitizeUser(user) });
   });
 
   app.post('/api/auth/logout', (_req, res) => {
@@ -341,7 +494,7 @@ async function startServer() {
     res.json({ loggedOut: true });
   });
 
-  app.post('/api/auth/oauth-instant', (req, res) => {
+  app.post('/api/auth/oauth-instant', authRateLimit, (req, res) => {
     try {
       const { email, name, saveData } = req.body || {};
       const validProvider = 'github' as const;
@@ -353,8 +506,7 @@ async function startServer() {
         return;
       }
 
-      const users = readUsers();
-      let user = users.find((u) => u.email === cleanEmail);
+      let user = findUserByEmail(cleanEmail);
       if (!user) {
         user = {
           id: `usr_${validProvider}_${crypto.randomBytes(6).toString('hex')}`,
@@ -364,7 +516,6 @@ async function startServer() {
           createdAt: new Date().toISOString(),
           saveData: saveData && typeof saveData === 'object' ? saveData : undefined,
         };
-        users.push(user);
       } else {
         user.provider = validProvider;
         if (cleanName) user.name = cleanName.slice(0, 48);
@@ -372,7 +523,7 @@ async function startServer() {
           user.saveData = saveData;
         }
       }
-      writeUsers(users);
+      upsertUser(user);
 
       const sessionToken = createSessionToken(user.id);
       setSessionCookie(res, sessionToken);
@@ -506,8 +657,7 @@ async function startServer() {
       const cleanEmail = (email || `${profile.login || profile.id}@users.noreply.github.com`).toLowerCase();
       const displayName = profile.name || profile.login || 'GitHub Explorer';
 
-      const users = readUsers();
-      let user = users.find((u) => u.email === cleanEmail);
+      let user = findUserByEmail(cleanEmail);
       if (!user) {
         user = {
           id: `usr_github_${profile.id || crypto.randomBytes(6).toString('hex')}`,
@@ -517,12 +667,11 @@ async function startServer() {
           avatarUrl: profile.avatar_url,
           createdAt: new Date().toISOString(),
         };
-        users.push(user);
       } else {
         user.name = displayName;
         user.avatarUrl = profile.avatar_url || user.avatarUrl;
       }
-      writeUsers(users);
+      upsertUser(user);
 
       const sessionToken = createSessionToken(user.id);
       setSessionCookie(res, sessionToken);
@@ -551,12 +700,19 @@ async function startServer() {
   // -------------------------------------------------------------
   // 4. Automatic Error Diagnosis & Self-Healing API Route
   // -------------------------------------------------------------
-  app.post('/api/error-healer/analyze', async (req, res) => {
+  app.post('/api/error-healer/analyze', healerRateLimit, async (req, res) => {
     try {
       const { message, stack, context, gameState, saveDataSnapshot } = req.body || {};
 
       if (!message) {
         res.status(400).json({ error: 'Missing error message payload.' });
+        return;
+      }
+
+      const cacheKey = String(message).slice(0, 180);
+      const cached = healerCache.get(cacheKey);
+      if (cached && Date.now() < cached.expiresAt) {
+        res.json(cached.payload);
         return;
       }
 
@@ -624,11 +780,17 @@ Choose the most appropriate remediationAction from:
 
       const text = response.text || '{}';
       const parsed = JSON.parse(text);
-      res.json({
+      const payload = {
         healed: true,
         timestamp: new Date().toISOString(),
         ...parsed,
-      });
+      };
+      if (healerCache.size >= HEALER_CACHE_MAX) {
+        const oldestKey = healerCache.keys().next().value;
+        if (oldestKey) healerCache.delete(oldestKey);
+      }
+      healerCache.set(cacheKey, { expiresAt: Date.now() + HEALER_CACHE_TTL_MS, payload });
+      res.json(payload);
     } catch (error: unknown) {
       const errMsg = error instanceof Error ? error.message : String(error);
       res.status(500).json({
@@ -646,14 +808,38 @@ Choose the most appropriate remediationAction from:
   const shouldServeDist = Boolean(distPath) && !isDevScript;
 
   if (shouldServeDist) {
-    app.use(express.static(distPath));
+    app.use(
+      express.static(distPath, {
+        etag: true,
+        lastModified: true,
+        setHeaders: (res, filePath) => {
+          if (filePath.endsWith('index.html')) {
+            res.setHeader('Cache-Control', 'public, max-age=60, must-revalidate');
+          } else if (filePath.includes(`${path.sep}assets${path.sep}aistudio${path.sep}`)) {
+            res.setHeader('Cache-Control', 'public, max-age=86400');
+          } else if (filePath.includes(`${path.sep}assets${path.sep}`)) {
+            res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+          } else {
+            res.setHeader('Cache-Control', 'public, max-age=3600');
+          }
+        },
+      })
+    );
     app.get('*', (_req, res) => {
+      res.setHeader('Cache-Control', 'public, max-age=60, must-revalidate');
       res.sendFile(path.join(distPath, 'index.html'));
     });
 
-    app.listen(PORT, '0.0.0.0', () => {
+    const server = app.listen(PORT, '0.0.0.0', () => {
       console.log(`Server running on http://0.0.0.0:${PORT} (serving dist from ${distPath})`);
     });
+    server.keepAliveTimeout = 65_000;
+    server.headersTimeout = 66_000;
+    const shutdown = () => {
+      void flushUsersAsync().finally(() => process.exit(0));
+    };
+    process.once('SIGTERM', shutdown);
+    process.once('SIGINT', shutdown);
   } else {
     // Wait gracefully for Vite middleware on any non-health request if startup is still in progress
     let viteMiddleware: express.RequestHandler | null = null;
@@ -683,9 +869,16 @@ Choose the most appropriate remediationAction from:
     });
 
     // Bind immediately so Cloud Run / preview startup probes respond 200 OK on /healthz right away
-    app.listen(PORT, '0.0.0.0', () => {
+    const server = app.listen(PORT, '0.0.0.0', () => {
       console.log(`Server running on http://0.0.0.0:${PORT} (Vite middleware mode)`);
     });
+    server.keepAliveTimeout = 65_000;
+    server.headersTimeout = 66_000;
+    const shutdown = () => {
+      void flushUsersAsync().finally(() => process.exit(0));
+    };
+    process.once('SIGTERM', shutdown);
+    process.once('SIGINT', shutdown);
 
     await viteInitPromise;
   }
