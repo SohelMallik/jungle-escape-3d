@@ -166,6 +166,7 @@ const DEFAULT_SAVE_DATA: SaveData = {
     isMuted: false,
     swipeSensitivity: 1.0,
     remixId: 'JUNGLE_BASS',
+    graphicsQuality: 'AUTO',
   },
 };
 

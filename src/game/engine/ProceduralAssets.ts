@@ -114,42 +114,46 @@ const barkTexSet = getBarkTextures();
 const runeTex = getAnimatedRuneTexture();
 const waterfallTex = getWaterfallTexture();
 
-// Shared PBR Materials for Realistic Road, Animated Walls & Obstacles
+// Shared PBR Materials for Realistic Road, Animated Walls & Obstacles (Full HD Tangent-Space Normal Maps)
 const sharedRoadMat = new THREE.MeshStandardMaterial({
   map: roadTexSet.map,
-  bumpMap: roadTexSet.bumpMap,
-  bumpScale: 0.08,
+  normalMap: roadTexSet.normalMap ?? null,
+  normalScale: new THREE.Vector2(1.15, 1.15),
   roughnessMap: roadTexSet.roughnessMap,
-  roughness: 0.88,
-  metalness: 0.14,
+  roughness: 0.86,
+  metalness: 0.16,
+  envMapIntensity: 1.25,
 });
 
 const sharedCurbMat = new THREE.MeshStandardMaterial({
   map: getMossTexture(),
-  bumpMap: wallTexSet.bumpMap,
-  bumpScale: 0.05,
-  roughness: 0.9,
-  metalness: 0.05,
+  normalMap: wallTexSet.normalMap ?? null,
+  normalScale: new THREE.Vector2(0.8, 0.8),
+  roughness: 0.88,
+  metalness: 0.06,
   color: 0x5c7a4e,
+  envMapIntensity: 1.0,
 });
 
 const sharedWallMat = new THREE.MeshStandardMaterial({
   map: wallTexSet.map,
-  bumpMap: wallTexSet.bumpMap,
-  bumpScale: 0.12,
+  normalMap: wallTexSet.normalMap ?? null,
+  normalScale: new THREE.Vector2(1.3, 1.3),
   roughnessMap: wallTexSet.roughnessMap,
-  roughness: 0.92,
-  metalness: 0.08,
-  color: 0x9aa494,
+  roughness: 0.9,
+  metalness: 0.1,
+  color: 0xa2ac9c,
+  envMapIntensity: 1.15,
 });
 
 const sharedWallCapMat = new THREE.MeshStandardMaterial({
   map: wallTexSet.map,
-  bumpMap: wallTexSet.bumpMap,
-  bumpScale: 0.08,
-  roughness: 0.82,
-  metalness: 0.12,
-  color: 0x677562,
+  normalMap: wallTexSet.normalMap ?? null,
+  normalScale: new THREE.Vector2(0.95, 0.95),
+  roughness: 0.8,
+  metalness: 0.14,
+  color: 0x6c7a67,
+  envMapIntensity: 1.15,
 });
 
 // Animated Glowing Rune Frieze Material on Temple Walls
@@ -402,63 +406,87 @@ export function buildCharacterModel(charDef: CharacterDef): CharacterModelInstan
 
   const isShinobiHero = charDef.id === 'lara';
 
-  // Full-HD Realistic Materials with Woven Cloth Micro-Bump
+  // Full-HD Realistic Materials with Woven Cloth Sheen, Subsurface-like Skin & Polished Metal
   const fabricBump = getFabricBumpTexture();
 
-  const orangeFabricMat = new THREE.MeshStandardMaterial({
+  const orangeFabricMat = new THREE.MeshPhysicalMaterial({
     color: new THREE.Color(isShinobiHero ? '#ea580c' : charDef.bodyColor),
     bumpMap: fabricBump,
-    bumpScale: 0.015,
-    roughness: 0.62,
+    bumpScale: 0.018,
+    roughness: 0.58,
     metalness: 0.04,
+    sheen: 0.42,
+    sheenRoughness: 0.65,
+    sheenColor: new THREE.Color(isShinobiHero ? '#fdba74' : '#ffffff'),
+    envMapIntensity: 1.15,
   });
 
-  const charcoalJacketMat = new THREE.MeshStandardMaterial({
+  const charcoalJacketMat = new THREE.MeshPhysicalMaterial({
     color: new THREE.Color(isShinobiHero ? '#18181b' : charDef.accentColor),
     bumpMap: fabricBump,
-    bumpScale: 0.018,
-    roughness: 0.66,
-    metalness: 0.08,
+    bumpScale: 0.02,
+    roughness: 0.6,
+    metalness: 0.09,
+    sheen: 0.35,
+    sheenRoughness: 0.7,
+    sheenColor: new THREE.Color('#64748b'),
+    envMapIntensity: 1.2,
   });
 
-  // Lifelike Human Skin Material with soft specular
-  const skinMat = new THREE.MeshStandardMaterial({
-    color: 0xf1be98,
-    roughness: 0.46,
+  // Lifelike Human Skin Material with soft specular sheen and warm bounce
+  const skinMat = new THREE.MeshPhysicalMaterial({
+    color: 0xf2bf99,
+    emissive: 0x5c2414,
+    emissiveIntensity: 0.08,
+    roughness: 0.44,
     metalness: 0.02,
+    clearcoat: 0.18,
+    clearcoatRoughness: 0.58,
+    envMapIntensity: 1.05,
   });
 
-  const goldenHairMat = new THREE.MeshStandardMaterial({
+  const goldenHairMat = new THREE.MeshPhysicalMaterial({
     color: new THREE.Color(isShinobiHero ? '#facc15' : charDef.hatColor),
     emissive: new THREE.Color(isShinobiHero ? '#ca8a04' : '#000000'),
     emissiveIntensity: isShinobiHero ? 0.12 : 0,
-    roughness: 0.38,
-    metalness: 0.12,
+    roughness: 0.34,
+    metalness: 0.16,
+    sheen: 0.45,
+    sheenRoughness: 0.48,
+    clearcoat: 0.25,
+    clearcoatRoughness: 0.42,
+    envMapIntensity: 1.25,
   });
 
   const headbandBlackMat = new THREE.MeshStandardMaterial({
     color: 0x0f172a,
-    roughness: 0.65,
-    metalness: 0.12,
+    bumpMap: fabricBump,
+    bumpScale: 0.014,
+    roughness: 0.6,
+    metalness: 0.15,
+    envMapIntensity: 1.15,
   });
 
   const steelPlateMat = new THREE.MeshStandardMaterial({
     map: getLeafPlateTexture(),
     color: 0xffffff,
-    roughness: 0.2,
-    metalness: 0.9,
+    roughness: 0.16,
+    metalness: 0.94,
+    envMapIntensity: 1.65,
   });
 
   const silverMetalMat = new THREE.MeshStandardMaterial({
     color: 0xe2e8f0,
-    roughness: 0.22,
-    metalness: 0.92,
+    roughness: 0.18,
+    metalness: 0.95,
+    envMapIntensity: 1.65,
   });
 
   const scrollWoodMat = new THREE.MeshStandardMaterial({
     color: 0x7c2d12,
-    roughness: 0.55,
-    metalness: 0.1,
+    roughness: 0.48,
+    metalness: 0.12,
+    envMapIntensity: 1.15,
   });
 
   // -------------------------------------------------------------
@@ -1924,9 +1952,10 @@ const flameAuraMat = new THREE.MeshBasicMaterial({
 const trunkGeo = new THREE.CylinderGeometry(0.26, 0.48, 7.6, 10);
 const trunkMat = new THREE.MeshStandardMaterial({
   map: barkTexSet.map,
-  bumpMap: barkTexSet.bumpMap,
-  bumpScale: 0.08,
-  roughness: 0.9,
+  normalMap: barkTexSet.normalMap ?? null,
+  normalScale: new THREE.Vector2(1.25, 1.25),
+  roughness: 0.88,
+  envMapIntensity: 0.95,
 });
 const palmLeafGeo = new THREE.ConeGeometry(0.75, 3.2, 5);
 palmLeafGeo.scale(1.0, 1.0, 0.22);
@@ -1960,64 +1989,78 @@ const rockTexSet = getRockTextures();
 
 const sharedBridgeDeckMat = new THREE.MeshStandardMaterial({
   map: woodTexSet.map,
-  bumpMap: woodTexSet.bumpMap,
-  bumpScale: 0.08,
+  normalMap: woodTexSet.normalMap ?? null,
+  normalScale: new THREE.Vector2(1.15, 1.15),
   roughnessMap: woodTexSet.roughnessMap,
-  roughness: 0.82,
+  roughness: 0.78,
+  envMapIntensity: 1.15,
 });
 const sharedSandBeachMat = new THREE.MeshStandardMaterial({
   map: sandTexSet.map,
-  bumpMap: sandTexSet.bumpMap,
-  bumpScale: 0.08,
-  roughness: 0.88,
+  normalMap: sandTexSet.normalMap ?? null,
+  normalScale: new THREE.Vector2(0.95, 0.95),
+  roughness: 0.86,
+  envMapIntensity: 1.05,
 });
 const sharedOceanRoadMat = new THREE.MeshStandardMaterial({
   map: roadTexSet.map,
-  bumpMap: roadTexSet.bumpMap,
-  bumpScale: 0.06,
-  color: 0xe6d8bd,
-  roughness: 0.78,
-  metalness: 0.08,
+  normalMap: roadTexSet.normalMap ?? null,
+  normalScale: new THREE.Vector2(1.0, 1.0),
+  color: 0xe8dcc2,
+  roughness: 0.72,
+  metalness: 0.12,
+  envMapIntensity: 1.25,
 });
 const sharedForestTrailMat = new THREE.MeshStandardMaterial({
   map: roadTexSet.map,
-  bumpMap: roadTexSet.bumpMap,
-  bumpScale: 0.09,
-  color: 0x8f8368,
-  roughness: 0.88,
-  metalness: 0.05,
+  normalMap: roadTexSet.normalMap ?? null,
+  normalScale: new THREE.Vector2(1.2, 1.2),
+  color: 0x94876b,
+  roughness: 0.86,
+  metalness: 0.06,
+  envMapIntensity: 1.05,
 });
 const sharedGrassTerrainMat = new THREE.MeshStandardMaterial({
   map: grassTexSet.map,
-  bumpMap: grassTexSet.bumpMap,
-  bumpScale: 0.08,
-  roughness: 0.9,
-  color: 0x4c7c3e,
+  normalMap: grassTexSet.normalMap ?? null,
+  normalScale: new THREE.Vector2(0.9, 0.9),
+  roughness: 0.88,
+  color: 0x4f8440,
+  envMapIntensity: 0.95,
 });
 const sharedMountainRockMat = new THREE.MeshStandardMaterial({
   map: rockTexSet.map,
-  bumpMap: rockTexSet.bumpMap,
-  bumpScale: 0.14,
-  roughness: 0.92,
-  metalness: 0.08,
-  color: 0x857f76,
+  normalMap: rockTexSet.normalMap ?? null,
+  normalScale: new THREE.Vector2(1.4, 1.4),
+  roughness: 0.88,
+  metalness: 0.1,
+  color: 0x89837a,
+  envMapIntensity: 1.1,
 });
 const sharedMountainRoadMat = new THREE.MeshStandardMaterial({
   map: rockTexSet.map,
-  bumpMap: rockTexSet.bumpMap,
-  bumpScale: 0.09,
-  roughness: 0.84,
-  metalness: 0.12,
-  color: 0xa49b8f,
+  normalMap: rockTexSet.normalMap ?? null,
+  normalScale: new THREE.Vector2(1.1, 1.1),
+  roughness: 0.8,
+  metalness: 0.14,
+  color: 0xa89f93,
+  envMapIntensity: 1.15,
 });
-const sharedRunnerWaterMat = new THREE.MeshStandardMaterial({
-  color: 0x0c8599,
+const sharedRunnerWaterMat = new THREE.MeshPhysicalMaterial({
+  color: 0x0c8aa1,
+  emissive: 0x064152,
+  emissiveIntensity: 0.22,
   bumpMap: getWaterBumpTexture(),
-  bumpScale: 0.22,
-  roughness: 0.14,
-  metalness: 0.22,
+  bumpScale: 0.26,
+  roughness: 0.08,
+  metalness: 0.24,
+  clearcoat: 0.9,
+  clearcoatRoughness: 0.06,
+  ior: 1.333,
+  reflectivity: 0.95,
+  envMapIntensity: 1.55,
   transparent: true,
-  opacity: 0.9,
+  opacity: 0.88,
 });
 const sharedCoastFoamMat = new THREE.MeshBasicMaterial({
   color: 0xf0f9ff,
@@ -2051,11 +2094,12 @@ const sharedOakCrownGeo = new THREE.DodecahedronGeometry(2.1, 1);
 // New Route Shared PBR Materials & Geometries (Water Route, Tunnel, Two-Way, Three-Way, Train Route)
 const sharedTunnelConcreteMat = new THREE.MeshStandardMaterial({
   map: wallTexSet.map,
-  bumpMap: wallTexSet.bumpMap,
-  bumpScale: 0.08,
-  color: 0x475569,
-  roughness: 0.88,
-  metalness: 0.14,
+  normalMap: wallTexSet.normalMap ?? null,
+  normalScale: new THREE.Vector2(1.1, 1.1),
+  color: 0x4b596e,
+  roughness: 0.84,
+  metalness: 0.16,
+  envMapIntensity: 1.2,
 });
 const sharedTunnelArchMat = new THREE.MeshStandardMaterial({
   color: 0x1e293b,
@@ -4088,8 +4132,9 @@ coinGeo.rotateX(Math.PI / 2);
 const coinMaterial = new THREE.MeshStandardMaterial({
   map: getCoinTexture(),
   color: 0xffd700,
-  roughness: 0.25,
-  metalness: 0.85,
+  roughness: 0.18,
+  metalness: 0.94,
+  envMapIntensity: 1.65,
 });
 
 export function buildCoin(lane: -1 | 0 | 1, y: number, z: number): CoinInstance {
@@ -4129,30 +4174,36 @@ export interface PowerUpInstance {
 }
 
 const shieldRelicGeo = new THREE.OctahedronGeometry(0.45, 0);
-const shieldRelicMat = new THREE.MeshStandardMaterial({
+const shieldRelicMat = new THREE.MeshPhysicalMaterial({
   color: 0xfacc15,
-  roughness: 0.2,
-  metalness: 0.9,
+  roughness: 0.16,
+  metalness: 0.92,
+  clearcoat: 0.7,
   emissive: 0xca8a04,
-  emissiveIntensity: 0.4,
+  emissiveIntensity: 0.48,
+  envMapIntensity: 1.65,
 });
 
 const magnetRelicGeo = new THREE.TorusGeometry(0.38, 0.12, 8, 16, Math.PI);
-const magnetRelicMat = new THREE.MeshStandardMaterial({
+const magnetRelicMat = new THREE.MeshPhysicalMaterial({
   color: 0x06b6d4,
-  roughness: 0.2,
-  metalness: 0.8,
+  roughness: 0.16,
+  metalness: 0.86,
+  clearcoat: 0.75,
   emissive: 0x0891b2,
-  emissiveIntensity: 0.4,
+  emissiveIntensity: 0.48,
+  envMapIntensity: 1.6,
 });
 
 const boostRelicGeo = new THREE.ConeGeometry(0.35, 0.8, 4);
-const boostRelicMat = new THREE.MeshStandardMaterial({
+const boostRelicMat = new THREE.MeshPhysicalMaterial({
   color: 0x10b981,
-  roughness: 0.3,
-  metalness: 0.6,
+  roughness: 0.2,
+  metalness: 0.72,
+  clearcoat: 0.8,
   emissive: 0x059669,
-  emissiveIntensity: 0.5,
+  emissiveIntensity: 0.55,
+  envMapIntensity: 1.55,
 });
 
 const relicRingGeo = new THREE.RingGeometry(0.55, 0.65, 16);
@@ -4259,52 +4310,66 @@ export function buildBeastModel(): BeastModelInstance {
   const furTexSet = getBeastFurTextures();
   const fabricBump = getFabricBumpTexture();
 
-  // Realistic Furred Hide & Obsidian Predator Armor PBR Materials
-  const predatorFurMat = new THREE.MeshStandardMaterial({
+  // Realistic Furred Hide & Obsidian Predator Armor PBR Materials (Full HD Normal + Sheen)
+  const predatorFurMat = new THREE.MeshPhysicalMaterial({
     map: furTexSet.map,
-    bumpMap: furTexSet.bumpMap,
-    bumpScale: 0.06,
+    normalMap: furTexSet.normalMap ?? null,
+    normalScale: new THREE.Vector2(1.2, 1.2),
     color: 0x262934,
-    roughness: 0.86,
+    roughness: 0.84,
     metalness: 0.06,
+    sheen: 0.45,
+    sheenRoughness: 0.72,
+    sheenColor: new THREE.Color('#475569'),
+    envMapIntensity: 1.15,
   });
 
-  const obsidianClothMat = new THREE.MeshStandardMaterial({
+  const obsidianClothMat = new THREE.MeshPhysicalMaterial({
     color: 0x0f1218,
     bumpMap: fabricBump,
-    bumpScale: 0.025,
-    roughness: 0.76,
-    metalness: 0.14,
+    bumpScale: 0.028,
+    roughness: 0.72,
+    metalness: 0.16,
+    sheen: 0.38,
+    sheenRoughness: 0.65,
+    envMapIntensity: 1.2,
   });
 
   const darkArmorMat = new THREE.MeshStandardMaterial({
     color: 0x1e2430,
-    bumpMap: furTexSet.bumpMap,
-    bumpScale: 0.02,
-    roughness: 0.42,
-    metalness: 0.62,
+    normalMap: furTexSet.normalMap ?? null,
+    normalScale: new THREE.Vector2(0.55, 0.55),
+    roughness: 0.34,
+    metalness: 0.72,
+    envMapIntensity: 1.45,
   });
 
-  const cloakPortraitMat = new THREE.MeshStandardMaterial({
+  const cloakPortraitMat = new THREE.MeshPhysicalMaterial({
     map: getBeastCloakTexture(),
     bumpMap: fabricBump,
-    bumpScale: 0.02,
-    color: 0xb8c0cc,
-    roughness: 0.68,
+    bumpScale: 0.024,
+    color: 0xc2c9d4,
+    roughness: 0.64,
     metalness: 0.18,
+    sheen: 0.35,
     side: THREE.DoubleSide,
+    envMapIntensity: 1.15,
   });
 
   const silverSteelMat = new THREE.MeshStandardMaterial({
     color: 0xe2e8f0,
-    roughness: 0.18,
-    metalness: 0.94,
+    roughness: 0.14,
+    metalness: 0.96,
+    envMapIntensity: 1.7,
   });
 
-  const boneHornMat = new THREE.MeshStandardMaterial({
+  const boneHornMat = new THREE.MeshPhysicalMaterial({
     color: 0xd6cab6,
-    roughness: 0.48,
+    roughness: 0.4,
     metalness: 0.08,
+    clearcoat: 0.25,
+    clearcoatRoughness: 0.5,
+    envMapIntensity: 1.15,
   });
 
   const hiltWrapMat = new THREE.MeshStandardMaterial({

@@ -11,6 +11,7 @@ import {
   CharacterDef,
   ExploreState,
   GameState,
+  GraphicsQuality,
   JunctionDirection,
   JunctionOffer,
   JunctionOption,
@@ -85,12 +86,19 @@ export class GameEngine {
   private cameraShakeTimer = 0;
   private isSoftwareGl = false;
   private isLowEndDevice = false;
+  private isMobileDevice = false;
+  private isContextLost = false;
   private qualityTier: 0 | 1 | 2 = 0;
   private currentPixelRatio = 1;
   private resizeObserver: ResizeObserver | null = null;
+  private resizeRafId: number | null = null;
+  private lastRenderWidth = 0;
+  private lastRenderHeight = 0;
   private avgFrameMs = 16.6;
   private lowFpsAccum = 0;
   private autoDisabledShadows = false;
+  private scaledDownStage3 = false;
+  private graphicsQuality: GraphicsQuality = 'AUTO';
   private isTabHidden = false;
   private pausedRenderAccum = 0;
   private hasRenderedPausedFrame = false;
@@ -263,18 +271,23 @@ export class GameEngine {
     this.initPlayer();
 
     if (!this.isSoftwareGl) {
-      // Pre-compile all 15 pooled runner route segments + OpenWorld shaders once at startup so transitions never hitch mid-run
+      // Pre-compile active runner segments + OpenWorld once at startup (full pool only on desktop to avoid mobile boot hitches/VRAM spikes)
       this.runnerWorldGroup.visible = true;
       this.exploreWorldGroup.visible = true;
-      for (const seg of this.runnerSegmentPool) {
-        if (!seg.group.parent) {
-          this.runnerWorldGroup.add(seg.group);
+      const shouldPrecompileAll = !this.isLowEndDevice && !this.isMobileDevice;
+      if (shouldPrecompileAll) {
+        for (const seg of this.runnerSegmentPool) {
+          if (!seg.group.parent) {
+            this.runnerWorldGroup.add(seg.group);
+          }
         }
       }
       this.renderer.compile(this.scene, this.camera);
-      for (const seg of this.runnerSegmentPool) {
-        if (!this.segments.includes(seg)) {
-          this.runnerWorldGroup.remove(seg.group);
+      if (shouldPrecompileAll) {
+        for (const seg of this.runnerSegmentPool) {
+          if (!this.segments.includes(seg)) {
+            this.runnerWorldGroup.remove(seg.group);
+          }
         }
       }
     }
@@ -301,8 +314,14 @@ export class GameEngine {
       return cores <= 4 || mem <= 4;
     })();
 
+    this.isMobileDevice = (() => {
+      const coarsePointer = typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
+      const smallViewport = Math.min(window.innerWidth || 1024, window.innerHeight || 768) <= 768;
+      return coarsePointer || smallViewport;
+    })();
+
     this.qualityTier = this.isSoftwareGl ? 2 : this.isLowEndDevice ? 1 : 0;
-    this.particleCount = this.qualityTier === 0 ? 64 : this.qualityTier === 1 ? 36 : 20;
+    this.particleCount = this.qualityTier === 0 ? (this.isMobileDevice ? 40 : 64) : this.qualityTier === 1 ? 28 : 16;
 
     // Crisp pixel ratio on phones, tablets & laptops without wasteful 3x fill-rate lag
     const dpr = window.devicePixelRatio || 1;
@@ -310,15 +329,21 @@ export class GameEngine {
       ? 1
       : this.isLowEndDevice
       ? 1
+      : this.isMobileDevice
+      ? Math.min(dpr, 1.25)
       : Math.min(dpr, 1.5);
 
     this.renderer = new THREE.WebGLRenderer({
-      antialias: !this.isSoftwareGl && !this.isLowEndDevice,
+      antialias: !this.isSoftwareGl && !this.isLowEndDevice && !this.isMobileDevice,
       alpha: false,
       powerPreference: 'high-performance',
     });
     this.renderer.setPixelRatio(this.currentPixelRatio);
-    this.renderer.setSize(this.container.clientWidth || 800, this.container.clientHeight || 600, false);
+    const startW = Math.max(1, this.container.clientWidth || 800);
+    const startH = Math.max(1, this.container.clientHeight || 600);
+    this.lastRenderWidth = startW;
+    this.lastRenderHeight = startH;
+    this.renderer.setSize(startW, startH, false);
     this.renderer.domElement.style.width = '100%';
     this.renderer.domElement.style.height = '100%';
     this.renderer.domElement.style.display = 'block';
@@ -328,10 +353,14 @@ export class GameEngine {
     this.renderer.shadowMap.enabled = !this.isSoftwareGl && !this.isLowEndDevice;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.autoDisabledShadows = !this.renderer.shadowMap.enabled;
+    this.renderer.domElement.addEventListener('webglcontextlost', this.onContextLost, false);
+    this.renderer.domElement.addEventListener('webglcontextrestored', this.onContextRestored, false);
     this.container.appendChild(this.renderer.domElement);
 
     const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
-    setTextureMaxAnisotropy(this.isLowEndDevice ? Math.min(2, maxAniso) : Math.min(4, maxAniso));
+    setTextureMaxAnisotropy(
+      this.isLowEndDevice ? Math.min(2, maxAniso) : this.isMobileDevice ? Math.min(4, maxAniso) : Math.min(8, maxAniso)
+    );
 
     this.scene = new THREE.Scene();
     this.scene.fog = new THREE.FogExp2(0xa6d8f5, 0.0055);
@@ -349,21 +378,22 @@ export class GameEngine {
     this.scene.add(this.runnerWorldGroup);
     this.scene.add(this.exploreWorldGroup);
 
-    // 1. Dynamic Sun / Moon Directional Light with Crisp Fast Shadows
+    // 1. Dynamic Sun / Moon Directional Light with Crisp Soft Shadows
     this.dirLight = new THREE.DirectionalLight(0xfff9e6, 2.85);
     this.dirLight.position.set(18, 34, 14);
     this.dirLight.castShadow = !this.isSoftwareGl && !this.isLowEndDevice;
-    const shadowSize = 512;
+    const shadowSize = this.isSoftwareGl || this.isLowEndDevice ? 512 : this.isMobileDevice ? 512 : 1024;
     this.dirLight.shadow.mapSize.width = shadowSize;
     this.dirLight.shadow.mapSize.height = shadowSize;
+    this.dirLight.shadow.radius = 2.2;
     this.dirLight.shadow.camera.near = 0.5;
-    this.dirLight.shadow.camera.far = 68;
-    this.dirLight.shadow.camera.left = -16;
-    this.dirLight.shadow.camera.right = 16;
-    this.dirLight.shadow.camera.top = 18;
-    this.dirLight.shadow.camera.bottom = -16;
-    this.dirLight.shadow.bias = -0.0006;
-    this.dirLight.shadow.normalBias = 0.035;
+    this.dirLight.shadow.camera.far = 76;
+    this.dirLight.shadow.camera.left = -18;
+    this.dirLight.shadow.camera.right = 18;
+    this.dirLight.shadow.camera.top = 20;
+    this.dirLight.shadow.camera.bottom = -18;
+    this.dirLight.shadow.bias = -0.0005;
+    this.dirLight.shadow.normalBias = 0.03;
     this.scene.add(this.dirLight);
     this.scene.add(this.dirLight.target);
 
@@ -478,18 +508,45 @@ export class GameEngine {
     }
   }
 
-  private onWindowResize = () => {
-    if (!this.container || !this.renderer || !this.camera) return;
+  private onContextLost = (e: Event) => {
+    e.preventDefault();
+    this.isContextLost = true;
+  };
+
+  private onContextRestored = () => {
+    this.isContextLost = false;
+    this.renderer.setPixelRatio(this.currentPixelRatio);
+    this.lastRenderWidth = 0;
+    this.lastRenderHeight = 0;
+    this.applyWindowResize();
+    this.hasRenderedPausedFrame = false;
+  };
+
+  private applyWindowResize = () => {
+    if (this.isDisposed || !this.container || !this.renderer || !this.camera) return;
     const width = Math.max(1, this.container.clientWidth);
     const vpH = window.visualViewport?.height;
     const containerH = this.container.clientHeight;
     const height = Math.max(1, vpH && vpH > 0 ? Math.min(containerH || vpH, Math.round(vpH)) : containerH);
+    if (width === this.lastRenderWidth && height === this.lastRenderHeight) {
+      return;
+    }
+    this.lastRenderWidth = width;
+    this.lastRenderHeight = height;
     const aspect = width / height;
     this.camera.aspect = aspect;
     this.camera.fov = this.computeResponsiveFov(aspect);
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(width, height, false);
     this.hasRenderedPausedFrame = false;
+  };
+
+  private onWindowResize = () => {
+    if (this.resizeRafId !== null) return;
+    this.resizeRafId = requestAnimationFrame(() => {
+      this.resizeRafId = null;
+      this.applyWindowResize();
+    });
   };
 
   private initOpenWorld() {
@@ -2015,6 +2072,90 @@ export class GameEngine {
     this.swipeSensitivity = val;
   }
 
+  public setGraphicsQuality(mode: GraphicsQuality) {
+    this.graphicsQuality = mode;
+    if (!this.renderer || !this.dirLight) return;
+
+    const dpr = window.devicePixelRatio || 1;
+    const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
+
+    // Reset adaptive governor counters when user picks a quality mode explicitly
+    this.lowFpsAccum = 0;
+    this.scaledDownStage3 = false;
+
+    if (this.isSoftwareGl) {
+      this.currentPixelRatio = 1;
+      this.renderer.setPixelRatio(1);
+      this.renderer.shadowMap.enabled = false;
+      this.dirLight.castShadow = false;
+      this.autoDisabledShadows = true;
+      return;
+    }
+
+    let targetDpr = 1.5;
+    let enableShadows = true;
+    let shadowSize = 1024;
+    let targetAniso = 8;
+    let showParticles = true;
+
+    if (mode === 'FULL_HD') {
+      targetDpr = Math.min(dpr, this.isMobileDevice ? 1.75 : 2.0);
+      enableShadows = true;
+      shadowSize = this.isMobileDevice ? 1024 : 2048;
+      targetAniso = Math.min(16, maxAniso);
+      this.qualityTier = 0;
+      this.renderer.toneMappingExposure = 1.18;
+      this.dirLight.shadow.radius = 2.6;
+      showParticles = true;
+    } else if (mode === 'BALANCED') {
+      targetDpr = Math.min(dpr, 1.25);
+      enableShadows = true;
+      shadowSize = 512;
+      targetAniso = Math.min(4, maxAniso);
+      this.qualityTier = 1;
+      this.renderer.toneMappingExposure = 1.14;
+      this.dirLight.shadow.radius = 1.8;
+      showParticles = true;
+    } else if (mode === 'PERFORMANCE') {
+      targetDpr = 1.0;
+      enableShadows = false;
+      shadowSize = 512;
+      targetAniso = Math.min(2, maxAniso);
+      this.qualityTier = 2;
+      this.renderer.toneMappingExposure = 1.12;
+      showParticles = false;
+    } else {
+      // AUTO: crisp hardware-aware balance with adaptive FPS safety net
+      targetDpr = this.isLowEndDevice ? 1 : this.isMobileDevice ? Math.min(dpr, 1.25) : Math.min(dpr, 1.5);
+      enableShadows = !this.isLowEndDevice;
+      shadowSize = this.isMobileDevice ? 512 : 1024;
+      targetAniso = this.isLowEndDevice ? Math.min(2, maxAniso) : this.isMobileDevice ? Math.min(4, maxAniso) : Math.min(8, maxAniso);
+      this.qualityTier = this.isLowEndDevice ? 1 : 0;
+      this.renderer.toneMappingExposure = 1.15;
+      this.dirLight.shadow.radius = 2.2;
+      showParticles = true;
+    }
+
+    this.currentPixelRatio = targetDpr;
+    this.renderer.setPixelRatio(targetDpr);
+    this.renderer.shadowMap.enabled = enableShadows;
+    this.dirLight.castShadow = enableShadows;
+    this.autoDisabledShadows = !enableShadows;
+
+    if (this.dirLight.shadow.mapSize.width !== shadowSize || this.dirLight.shadow.mapSize.height !== shadowSize) {
+      this.dirLight.shadow.mapSize.set(shadowSize, shadowSize);
+      this.dirLight.shadow.map?.dispose();
+      this.dirLight.shadow.map = null;
+    }
+    this.renderer.shadowMap.needsUpdate = true;
+
+    setTextureMaxAnisotropy(targetAniso);
+    if (this.ambientParticles) {
+      this.ambientParticles.visible = showParticles;
+    }
+    this.hasRenderedPausedFrame = false;
+  }
+
   public getGameState(): GameState {
     return this.gameState;
   }
@@ -2213,8 +2354,8 @@ export class GameEngine {
     const tick = () => {
       if (this.isDisposed) return;
 
-      // Skip all GPU & CPU simulation work while browser tab/app is hidden in the background
-      if (this.isTabHidden) {
+      // Skip GPU work while tab is hidden or WebGL context is recovering
+      if (this.isTabHidden || this.isContextLost) {
         this.loopTimerId = window.setTimeout(tick, 250);
         return;
       }
@@ -2242,11 +2383,10 @@ export class GameEngine {
       this.update(dt, time);
       this.render();
 
-      // Multi-stage Adaptive FPS governor for mobile, tablet, laptop & PC:
-      // Stage 1 (<42 FPS): disable dynamic shadows
-      // Stage 2 (<32 FPS): scale pixel ratio down to 0.85, shorten far plane & hide dust particles
+      // Multi-stage Adaptive FPS governor (respects explicit FULL_HD choice so users get true 1080p+ Studio 3D)
       if (
         !this.isSoftwareGl &&
+        this.graphicsQuality === 'AUTO' &&
         (this.gameState === 'PLAYING' || this.gameState === 'EXPLORING') &&
         rawDelta > 0 &&
         rawDelta < 0.25
@@ -2270,6 +2410,14 @@ export class GameEngine {
             if (this.ambientParticles) {
               this.ambientParticles.visible = false;
             }
+            this.lowFpsAccum = 0;
+          } else if (this.qualityTier === 2 && !this.scaledDownStage3 && this.avgFrameMs > 42 && this.lowFpsAccum >= 1.4) {
+            this.scaledDownStage3 = true;
+            if (this.currentPixelRatio > 0.72) {
+              this.currentPixelRatio = 0.72;
+              this.renderer.setPixelRatio(this.currentPixelRatio);
+            }
+            this.lowFpsAccum = 0;
           }
         } else {
           this.lowFpsAccum = Math.max(0, this.lowFpsAccum - rawDelta * 0.5);
@@ -2299,10 +2447,15 @@ export class GameEngine {
     const isExploring = this.gameState === 'EXPLORING';
     const isMenuVista = this.gameState === 'MAIN_MENU';
     const isRunnerActive = !isExploring && !isMenuVista;
+    const isFullHd = this.graphicsQuality === 'FULL_HD';
     const desiredFar = isRunnerActive
-      ? this.qualityTier === 2
+      ? isFullHd
+        ? 230
+        : this.qualityTier === 2
         ? 140
         : 180
+      : isFullHd
+      ? 420
       : this.qualityTier === 2
       ? 240
       : 360;
@@ -2353,7 +2506,8 @@ export class GameEngine {
     // Modulate torchFillLight intensity instead of toggling .visible to prevent shader recompilation hitches
     const needsTorchLight =
       this.skySystem.isNight ||
-      (this.gameState === 'PLAYING' &&
+      (!this.scaledDownStage3 &&
+        this.gameState === 'PLAYING' &&
         (this.currentRouteId === 'TUNNEL' ||
           this.currentRouteId === 'JUNGLE' ||
           this.currentRouteId === 'VOLCANO_LAVA'));
@@ -3291,6 +3445,10 @@ export class GameEngine {
       cancelAnimationFrame(this.animFrameId);
       this.animFrameId = null;
     }
+    if (this.resizeRafId !== null) {
+      cancelAnimationFrame(this.resizeRafId);
+      this.resizeRafId = null;
+    }
     if (this.loopTimerId !== null) {
       clearTimeout(this.loopTimerId);
       this.loopTimerId = null;
@@ -3299,9 +3457,28 @@ export class GameEngine {
     window.removeEventListener('orientationchange', this.onWindowResize);
     window.visualViewport?.removeEventListener('resize', this.onWindowResize);
     document.removeEventListener('visibilitychange', this.onVisibilityChange);
+    if (this.renderer?.domElement) {
+      this.renderer.domElement.removeEventListener('webglcontextlost', this.onContextLost, false);
+      this.renderer.domElement.removeEventListener('webglcontextrestored', this.onContextRestored, false);
+    }
     if (this.resizeObserver) {
       this.resizeObserver.disconnect();
       this.resizeObserver = null;
+    }
+    if (this.ambientParticles) {
+      this.ambientParticles.geometry?.dispose();
+      const mat = this.ambientParticles.material;
+      if (Array.isArray(mat)) {
+        mat.forEach((m) => m.dispose());
+      } else {
+        mat?.dispose();
+      }
+      this.ambientParticles = null;
+    }
+    this.dirLight?.shadow?.map?.dispose();
+    if (this.scene?.environment) {
+      this.scene.environment.dispose();
+      this.scene.environment = null;
     }
     SoundEffects.stopJungleAmbient();
     this.renderer.dispose();

@@ -107,6 +107,8 @@ export interface UpgradeConfig {
   durationPerLevel: number;
 }
 
+export type GraphicsQuality = 'AUTO' | 'FULL_HD' | 'BALANCED' | 'PERFORMANCE';
+
 export interface SaveData {
   version: number;
   highScore: number;
@@ -126,6 +128,7 @@ export interface SaveData {
     isMuted: boolean;
     swipeSensitivity: number;
     remixId: RemixId;
+    graphicsQuality: GraphicsQuality;
   };
 }
 

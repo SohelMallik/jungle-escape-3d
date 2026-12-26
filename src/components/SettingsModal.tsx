@@ -1,6 +1,6 @@
 import React from 'react';
-import { X, Volume2, VolumeX, RotateCcw, Music } from 'lucide-react';
-import { RemixId, SaveData } from '../types/game';
+import { X, Volume2, VolumeX, RotateCcw, Music, Sparkles } from 'lucide-react';
+import { GraphicsQuality, RemixId, SaveData } from '../types/game';
 import { REMIX_TRACKS } from '../game/audio/SoundEffects';
 
 interface SettingsModalProps {
@@ -132,6 +132,52 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               onChange={(e) => onUpdateSettings({ musicVolume: parseFloat(e.target.value) })}
               className="w-full accent-amber-500 cursor-pointer"
             />
+          </div>
+
+          {/* 3D Graphics Quality Selector */}
+          <div className="flex flex-col gap-2">
+            <div className="flex items-center justify-between text-xs font-semibold">
+              <span className="text-slate-300 flex items-center gap-1.5">
+                <Sparkles size={14} className="text-cyan-400" />
+                3D Graphics Quality
+              </span>
+              <span className="font-mono text-cyan-300 text-[11px]">
+                {saveData.settings.graphicsQuality === 'FULL_HD'
+                  ? '1080p+ PBR'
+                  : saveData.settings.graphicsQuality === 'BALANCED'
+                  ? 'Balanced'
+                  : saveData.settings.graphicsQuality === 'PERFORMANCE'
+                  ? 'Smooth 60'
+                  : 'Smart Auto'}
+              </span>
+            </div>
+            <div className="grid grid-cols-2 gap-1.5">
+              {(
+                [
+                  { id: 'FULL_HD', title: 'Full HD 3D', desc: 'Crisp shadows & max detail' },
+                  { id: 'AUTO', title: 'Smart Auto', desc: 'Best for your device' },
+                  { id: 'BALANCED', title: 'Balanced', desc: 'Sharp & light battery' },
+                  { id: 'PERFORMANCE', title: 'Smooth 60', desc: 'Fastest on older phones' },
+                ] as Array<{ id: GraphicsQuality; title: string; desc: string }>
+              ).map((opt) => {
+                const isActive = (saveData.settings.graphicsQuality || 'AUTO') === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => onUpdateSettings({ graphicsQuality: opt.id })}
+                    className={`touch-btn px-2.5 py-2 rounded-xl border text-left transition cursor-pointer ${
+                      isActive
+                        ? 'bg-cyan-500/20 border-cyan-400 text-white'
+                        : 'bg-slate-950/75 hover:bg-slate-800 border-slate-800 text-slate-300'
+                    }`}
+                  >
+                    <div className="text-[11px] font-extrabold truncate">{opt.title}</div>
+                    <div className="text-[9.5px] text-slate-400 truncate">{opt.desc}</div>
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
           {/* Control Sensitivity */}

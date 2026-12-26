@@ -294,11 +294,12 @@ export function buildOpenWorld(isSoftwareGl: boolean): OpenWorldInstance {
   beachPatchGeo.computeVertexNormals();
   const beachMat = new THREE.MeshStandardMaterial({
     map: sandTex.map,
-    bumpMap: sandTex.bumpMap,
-    bumpScale: 0.1,
+    normalMap: sandTex.normalMap ?? null,
+    normalScale: new THREE.Vector2(1.1, 1.1),
     roughnessMap: sandTex.roughnessMap,
-    roughness: 0.88,
+    roughness: 0.86,
     metalness: 0.04,
+    envMapIntensity: 1.05,
     polygonOffset: true,
     polygonOffsetFactor: -2,
     polygonOffsetUnits: -2,
@@ -311,7 +312,7 @@ export function buildOpenWorld(isSoftwareGl: boolean): OpenWorldInstance {
   // -------------------------------------------------------------
   // 2. Animated Realistic Ocean, River & Lake Water + Shoreline Surf Waves
   // -------------------------------------------------------------
-  const waterGeo = new THREE.PlaneGeometry(620, 620, isSoftwareGl ? 24 : 32, isSoftwareGl ? 24 : 32);
+  const waterGeo = new THREE.PlaneGeometry(620, 620, isSoftwareGl ? 24 : 44, isSoftwareGl ? 24 : 44);
   waterGeo.rotateX(-Math.PI / 2);
 
   const waterUniforms = {
@@ -323,15 +324,20 @@ export function buildOpenWorld(isSoftwareGl: boolean): OpenWorldInstance {
     uSunColor: { value: new THREE.Color('#fff9e6') },
   };
 
-  // MeshStandardMaterial keeps full Fresnel sky reflection, sun glitter & bump waves without clearcoat overhead
-  const waterMat = new THREE.MeshStandardMaterial({
+  // MeshPhysicalMaterial keeps Fresnel sky reflection, sun glitter, clearcoat sheen & animated swell waves
+  const waterMat = new THREE.MeshPhysicalMaterial({
     color: new THREE.Color('#0c7b93'),
     emissive: new THREE.Color('#04293a'),
     emissiveIntensity: 0.25,
     bumpMap: waterBump,
-    bumpScale: 0.26,
-    roughness: 0.14,
-    metalness: 0.22,
+    bumpScale: 0.3,
+    roughness: 0.08,
+    metalness: 0.24,
+    clearcoat: 0.88,
+    clearcoatRoughness: 0.06,
+    ior: 1.333,
+    reflectivity: 0.95,
+    envMapIntensity: 1.5,
     transparent: true,
     opacity: 0.88,
   });
@@ -429,11 +435,12 @@ export function buildOpenWorld(isSoftwareGl: boolean): OpenWorldInstance {
   // -------------------------------------------------------------
   const roadMat = new THREE.MeshStandardMaterial({
     map: roadTex.map,
-    bumpMap: roadTex.bumpMap,
-    bumpScale: 0.09,
+    normalMap: roadTex.normalMap ?? null,
+    normalScale: new THREE.Vector2(1.2, 1.2),
     roughnessMap: roadTex.roughnessMap,
-    roughness: 0.84,
-    metalness: 0.08,
+    roughness: 0.82,
+    metalness: 0.1,
+    envMapIntensity: 1.2,
     polygonOffset: true,
     polygonOffsetFactor: -2,
     polygonOffsetUnits: -2,
@@ -519,19 +526,26 @@ export function buildOpenWorld(isSoftwareGl: boolean): OpenWorldInstance {
   // -------------------------------------------------------------
   const stoneBridgeMat = new THREE.MeshStandardMaterial({
     map: wallTex.map,
-    bumpMap: wallTex.bumpMap,
-    bumpScale: 0.1,
-    roughness: 0.85,
+    normalMap: wallTex.normalMap ?? null,
+    normalScale: new THREE.Vector2(1.25, 1.25),
+    roughness: 0.82,
+    envMapIntensity: 1.15,
   });
   const woodBridgeMat = new THREE.MeshStandardMaterial({
     map: woodTex.map,
-    bumpMap: woodTex.bumpMap,
-    bumpScale: 0.08,
+    normalMap: woodTex.normalMap ?? null,
+    normalScale: new THREE.Vector2(1.15, 1.15),
     roughnessMap: woodTex.roughnessMap,
-    roughness: 0.82,
+    roughness: 0.78,
+    envMapIntensity: 1.15,
   });
   const ropeMat = new THREE.MeshStandardMaterial({ color: 0xa16207, roughness: 0.9 });
-  const ironLanternMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.4, metalness: 0.8 });
+  const ironLanternMat = new THREE.MeshStandardMaterial({
+    color: 0x1e293b,
+    roughness: 0.32,
+    metalness: 0.88,
+    envMapIntensity: 1.5,
+  });
   const lanternGlowMat = new THREE.MeshStandardMaterial({
     color: 0xfef08a,
     emissive: 0xf59e0b,
@@ -1089,10 +1103,12 @@ export function buildOpenWorld(isSoftwareGl: boolean): OpenWorldInstance {
   });
   const rockMat = new THREE.MeshStandardMaterial({
     map: rockTex.map,
-    bumpMap: rockTex.bumpMap,
-    bumpScale: 0.14,
+    normalMap: rockTex.normalMap ?? null,
+    normalScale: new THREE.Vector2(1.45, 1.45),
     roughnessMap: rockTex.roughnessMap,
-    roughness: 0.9,
+    roughness: 0.86,
+    metalness: 0.08,
+    envMapIntensity: 1.1,
   });
 
   const sharedPineCone1 = new THREE.ConeGeometry(2.1, 3.8, 7);

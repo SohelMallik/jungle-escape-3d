@@ -220,6 +220,7 @@ export default function App() {
     );
 
     engineRef.current = engine;
+    engine.setGraphicsQuality(saveData.settings.graphicsQuality || 'AUTO');
 
     AutoErrorHealer.init({
       getGameState: () => engine.getGameState(),
@@ -673,6 +674,9 @@ export default function App() {
       SoundEffects.setRemix(newSettings.remixId, true);
     }
     engineRef.current?.setSensitivity(updated.settings.swipeSensitivity);
+    if (newSettings.graphicsQuality) {
+      engineRef.current?.setGraphicsQuality(newSettings.graphicsQuality);
+    }
     AuthService.syncSaveData(updated);
   }, []);
 

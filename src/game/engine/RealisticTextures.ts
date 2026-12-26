@@ -9,7 +9,7 @@ let maxAnisotropy = 4;
 const trackedTextures: THREE.CanvasTexture[] = [];
 
 export function setTextureMaxAnisotropy(aniso: number) {
-  maxAnisotropy = Math.max(1, Math.min(aniso, 4));
+  maxAnisotropy = Math.max(1, Math.min(aniso, 16));
   for (let i = 0; i < trackedTextures.length; i++) {
     trackedTextures[i].anisotropy = maxAnisotropy;
     trackedTextures[i].needsUpdate = true;
@@ -47,13 +47,66 @@ function seededRand(seed: number): () => number {
   };
 }
 
+function createNormalMapFromCanvas(
+  heightCanvas: HTMLCanvasElement,
+  strength: number,
+  repeatX = 1,
+  repeatY = 1
+): THREE.CanvasTexture {
+  const w = heightCanvas.width;
+  const h = heightCanvas.height;
+  const srcCtx = heightCanvas.getContext('2d')!;
+  const src = srcCtx.getImageData(0, 0, w, h).data;
+
+  const outCanvas = document.createElement('canvas');
+  outCanvas.width = w;
+  outCanvas.height = h;
+  const outCtx = outCanvas.getContext('2d')!;
+  const outImg = outCtx.createImageData(w, h);
+  const dst = outImg.data;
+
+  const sample = (x: number, y: number) => {
+    const wx = ((x % w) + w) % w;
+    const wy = ((y % h) + h) % h;
+    return src[(wy * w + wx) * 4] / 255;
+  };
+
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      // Tileable Sobel gradient kernel for crisp 3D surface normals
+      const tl = sample(x - 1, y - 1);
+      const t = sample(x, y - 1);
+      const tr = sample(x + 1, y - 1);
+      const l = sample(x - 1, y);
+      const r = sample(x + 1, y);
+      const bl = sample(x - 1, y + 1);
+      const b = sample(x, y + 1);
+      const br = sample(x + 1, y + 1);
+
+      const dx = (tr + 2 * r + br - (tl + 2 * l + bl)) * strength;
+      const dy = (bl + 2 * b + br - (tl + 2 * t + tr)) * strength;
+      const dz = 1.0;
+      const invLen = 1.0 / Math.hypot(dx, dy, dz);
+
+      const idx = (y * w + x) * 4;
+      dst[idx] = Math.round((-dx * invLen * 0.5 + 0.5) * 255);
+      dst[idx + 1] = Math.round((-dy * invLen * 0.5 + 0.5) * 255);
+      dst[idx + 2] = Math.round((dz * invLen * 0.5 + 0.5) * 255);
+      dst[idx + 3] = 255;
+    }
+  }
+  outCtx.putImageData(outImg, 0, 0);
+  return configureDataTex(new THREE.CanvasTexture(outCanvas), repeatX, repeatY);
+}
+
 // -------------------------------------------------------------
-// 1. Road Ancient Temple Flagstone PBR Set (Albedo + Bump + Roughness)
+// 1. Road Ancient Temple Flagstone PBR Set (Albedo + Bump + Roughness + Normal)
 // -------------------------------------------------------------
 export interface PBRTextureSet {
   map: THREE.CanvasTexture;
   bumpMap: THREE.CanvasTexture;
   roughnessMap: THREE.CanvasTexture;
+  normalMap?: THREE.CanvasTexture;
 }
 
 let cachedRoadTextures: PBRTextureSet | null = null;
@@ -199,6 +252,7 @@ export function getRoadTextures(): PBRTextureSet {
     map: configureColorTex(new THREE.CanvasTexture(albedoCanvas), 1, 3),
     bumpMap: configureDataTex(new THREE.CanvasTexture(bumpCanvas), 1, 3),
     roughnessMap: configureDataTex(new THREE.CanvasTexture(roughCanvas), 1, 3),
+    normalMap: createNormalMapFromCanvas(bumpCanvas, 2.2, 1, 3),
   };
   return cachedRoadTextures;
 }
@@ -287,6 +341,7 @@ export function getWallTextures(): PBRTextureSet {
     map: configureColorTex(new THREE.CanvasTexture(albedoCanvas), 3, 1),
     bumpMap: configureDataTex(new THREE.CanvasTexture(bumpCanvas), 3, 1),
     roughnessMap: configureDataTex(new THREE.CanvasTexture(roughCanvas), 3, 1),
+    normalMap: createNormalMapFromCanvas(bumpCanvas, 2.4, 3, 1),
   };
   return cachedWallTextures;
 }
@@ -430,8 +485,16 @@ export function getFabricBumpTexture(): THREE.CanvasTexture {
   return cachedFabricBump;
 }
 
-let cachedBeastFurTextures: { map: THREE.CanvasTexture; bumpMap: THREE.CanvasTexture } | null = null;
-export function getBeastFurTextures(): { map: THREE.CanvasTexture; bumpMap: THREE.CanvasTexture } {
+let cachedBeastFurTextures: {
+  map: THREE.CanvasTexture;
+  bumpMap: THREE.CanvasTexture;
+  normalMap?: THREE.CanvasTexture;
+} | null = null;
+export function getBeastFurTextures(): {
+  map: THREE.CanvasTexture;
+  bumpMap: THREE.CanvasTexture;
+  normalMap?: THREE.CanvasTexture;
+} {
   if (cachedBeastFurTextures) return cachedBeastFurTextures;
 
   const size = 256;
@@ -474,6 +537,7 @@ export function getBeastFurTextures(): { map: THREE.CanvasTexture; bumpMap: THRE
   cachedBeastFurTextures = {
     map: configureColorTex(new THREE.CanvasTexture(albedo), 2, 2),
     bumpMap: configureDataTex(new THREE.CanvasTexture(bump), 2, 2),
+    normalMap: createNormalMapFromCanvas(bump, 1.8, 2, 2),
   };
   return cachedBeastFurTextures;
 }
@@ -481,8 +545,16 @@ export function getBeastFurTextures(): { map: THREE.CanvasTexture; bumpMap: THRE
 // -------------------------------------------------------------
 // 6. Bark & Leaf Textures for Realistic Jungle Trees
 // -------------------------------------------------------------
-let cachedBarkTextures: { map: THREE.CanvasTexture; bumpMap: THREE.CanvasTexture } | null = null;
-export function getBarkTextures(): { map: THREE.CanvasTexture; bumpMap: THREE.CanvasTexture } {
+let cachedBarkTextures: {
+  map: THREE.CanvasTexture;
+  bumpMap: THREE.CanvasTexture;
+  normalMap?: THREE.CanvasTexture;
+} | null = null;
+export function getBarkTextures(): {
+  map: THREE.CanvasTexture;
+  bumpMap: THREE.CanvasTexture;
+  normalMap?: THREE.CanvasTexture;
+} {
   if (cachedBarkTextures) return cachedBarkTextures;
 
   const size = 256;
@@ -514,6 +586,7 @@ export function getBarkTextures(): { map: THREE.CanvasTexture; bumpMap: THREE.Ca
   cachedBarkTextures = {
     map: configureColorTex(new THREE.CanvasTexture(albedo), 1, 3),
     bumpMap: configureDataTex(new THREE.CanvasTexture(bump), 1, 3),
+    normalMap: createNormalMapFromCanvas(bump, 2.2, 1, 3),
   };
   return cachedBarkTextures;
 }
@@ -683,6 +756,7 @@ export function getSandTextures(): PBRTextureSet {
     map: configureColorTex(new THREE.CanvasTexture(albedo), 10, 10),
     bumpMap: configureDataTex(new THREE.CanvasTexture(bump), 10, 10),
     roughnessMap: configureDataTex(new THREE.CanvasTexture(rough), 10, 10),
+    normalMap: createNormalMapFromCanvas(bump, 1.5, 10, 10),
   };
   return cachedSandTextures;
 }
@@ -753,6 +827,7 @@ export function getGrassTerrainTextures(): PBRTextureSet {
     map: configureColorTex(new THREE.CanvasTexture(albedo), 14, 14),
     bumpMap: configureDataTex(new THREE.CanvasTexture(bump), 14, 14),
     roughnessMap: configureDataTex(new THREE.CanvasTexture(rough), 14, 14),
+    normalMap: createNormalMapFromCanvas(bump, 1.6, 14, 14),
   };
   return cachedGrassTextures;
 }
@@ -838,6 +913,7 @@ export function getWoodPlankTextures(): PBRTextureSet {
     map: configureColorTex(new THREE.CanvasTexture(albedo), 1, 4),
     bumpMap: configureDataTex(new THREE.CanvasTexture(bump), 1, 4),
     roughnessMap: configureDataTex(new THREE.CanvasTexture(rough), 1, 4),
+    normalMap: createNormalMapFromCanvas(bump, 2.0, 1, 4),
   };
   return cachedWoodPlankTextures;
 }
@@ -925,6 +1001,7 @@ export function getRockTextures(): PBRTextureSet {
     map: configureColorTex(new THREE.CanvasTexture(albedo), 3, 3),
     bumpMap: configureDataTex(new THREE.CanvasTexture(bump), 3, 3),
     roughnessMap: configureDataTex(new THREE.CanvasTexture(rough), 3, 3),
+    normalMap: createNormalMapFromCanvas(bump, 2.6, 3, 3),
   };
   return cachedRockTextures;
 }

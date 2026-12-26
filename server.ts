@@ -142,19 +142,50 @@ function schedulePersistUsers() {
   flushTimer = setTimeout(() => {
     flushTimer = null;
     void flushUsersAsync();
-  }, 1500);
+  }, 3000);
   if (typeof flushTimer.unref === 'function') {
     flushTimer.unref();
   }
 }
 
-function scryptAsync(password: string, salt: string): Promise<string> {
-  return new Promise((resolve, reject) => {
-    crypto.scrypt(password, salt, 64, (err, derivedKey) => {
-      if (err) reject(err);
-      else resolve(derivedKey.toString('hex'));
+// Bound concurrent scrypt jobs so auth spikes never starve the libuv threadpool or stall health probes
+const MAX_CONCURRENT_SCRYPT = 8;
+let activeScryptJobs = 0;
+const scryptQueue: Array<() => void> = [];
+
+function runWithScryptSlot<T>(task: () => Promise<T>): Promise<T> {
+  if (activeScryptJobs < MAX_CONCURRENT_SCRYPT) {
+    activeScryptJobs++;
+    return task().finally(() => {
+      activeScryptJobs--;
+      const next = scryptQueue.shift();
+      if (next) next();
+    });
+  }
+  return new Promise<T>((resolve, reject) => {
+    scryptQueue.push(() => {
+      activeScryptJobs++;
+      task()
+        .then(resolve, reject)
+        .finally(() => {
+          activeScryptJobs--;
+          const next = scryptQueue.shift();
+          if (next) next();
+        });
     });
   });
+}
+
+function scryptAsync(password: string, salt: string): Promise<string> {
+  return runWithScryptSlot(
+    () =>
+      new Promise((resolve, reject) => {
+        crypto.scrypt(password, salt, 64, (err, derivedKey) => {
+          if (err) reject(err);
+          else resolve(derivedKey.toString('hex'));
+        });
+      })
+  );
 }
 
 async function hashPasswordAsync(password: string, salt?: string): Promise<{ hash: string; salt: string }> {
@@ -196,6 +227,7 @@ function verifySessionToken(token?: string): string | null {
 // Lightweight Rate Limiter & Error-Healer Cache
 // -------------------------------------------------------------
 const rateBuckets = new Map<string, { count: number; resetAt: number }>();
+const MAX_RATE_BUCKETS = 10_000;
 
 function createRateLimiter(maxRequests: number, windowMs: number) {
   return (req: Request, res: Response, next: NextFunction) => {
@@ -204,6 +236,17 @@ function createRateLimiter(maxRequests: number, windowMs: number) {
     const now = Date.now();
     let bucket = rateBuckets.get(key);
     if (!bucket || now > bucket.resetAt) {
+      if (rateBuckets.size >= MAX_RATE_BUCKETS) {
+        // Evict expired entries first, then oldest key so memory stays strictly bounded under flood traffic
+        for (const [k, v] of rateBuckets) {
+          if (now > v.resetAt) rateBuckets.delete(k);
+          if (rateBuckets.size < MAX_RATE_BUCKETS * 0.9) break;
+        }
+        if (rateBuckets.size >= MAX_RATE_BUCKETS) {
+          const oldestKey = rateBuckets.keys().next().value;
+          if (oldestKey) rateBuckets.delete(oldestKey);
+        }
+      }
       bucket = { count: 1, resetAt: now + windowMs };
       rateBuckets.set(key, bucket);
     } else {
@@ -745,38 +788,44 @@ Choose the most appropriate remediationAction from:
       }
 
       const { ai, Type } = await getGeminiClient();
-      const response = await ai.models.generateContent({
-        model: 'gemini-3.8-flash',
-        contents: prompt,
-        config: {
-          systemInstruction:
-            'You are a deterministic runtime self-healing controller for a 3D endless runner game. Always respond with valid JSON matching the schema.',
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              diagnosis: {
-                type: Type.STRING,
-                description: 'Concise root-cause diagnosis of the runtime error.',
+      const timeoutMs = 8000;
+      const response = await Promise.race([
+        ai.models.generateContent({
+          model: 'gemini-3.8-flash',
+          contents: prompt,
+          config: {
+            systemInstruction:
+              'You are a deterministic runtime self-healing controller for a 3D endless runner game. Always respond with valid JSON matching the schema.',
+            responseMimeType: 'application/json',
+            responseSchema: {
+              type: Type.OBJECT,
+              properties: {
+                diagnosis: {
+                  type: Type.STRING,
+                  description: 'Concise root-cause diagnosis of the runtime error.',
+                },
+                remediationAction: {
+                  type: Type.STRING,
+                  description:
+                    'One of: RESET_SAVE_SCHEMA, RECOVER_PLAYER_POSITION, REBUILD_WEBGL_CONTEXT, CLEAR_CORRUPTED_STATE, SAFE_CONTINUE',
+                },
+                fixSummary: {
+                  type: Type.STRING,
+                  description: 'Short description of the automatic repair that was applied.',
+                },
+                recommendedSafeLane: {
+                  type: Type.INTEGER,
+                  description: 'Safe lane index (-1, 0, or 1) to place the player in.',
+                },
               },
-              remediationAction: {
-                type: Type.STRING,
-                description:
-                  'One of: RESET_SAVE_SCHEMA, RECOVER_PLAYER_POSITION, REBUILD_WEBGL_CONTEXT, CLEAR_CORRUPTED_STATE, SAFE_CONTINUE',
-              },
-              fixSummary: {
-                type: Type.STRING,
-                description: 'Short description of the automatic repair that was applied.',
-              },
-              recommendedSafeLane: {
-                type: Type.INTEGER,
-                description: 'Safe lane index (-1, 0, or 1) to place the player in.',
-              },
+              required: ['diagnosis', 'remediationAction', 'fixSummary', 'recommendedSafeLane'],
             },
-            required: ['diagnosis', 'remediationAction', 'fixSummary', 'recommendedSafeLane'],
           },
-        },
-      });
+        }),
+        new Promise<never>((_, reject) =>
+          setTimeout(() => reject(new Error('Error analysis timed out')), timeoutMs)
+        ),
+      ]);
 
       const text = response.text || '{}';
       const parsed = JSON.parse(text);
@@ -808,20 +857,112 @@ Choose the most appropriate remediationAction from:
   const shouldServeDist = Boolean(distPath) && !isDevScript;
 
   if (shouldServeDist) {
+    // Zero-dependency bounded in-memory gzip cache for dist/ text bundles (cuts Three.js/app transfer ~70%)
+    const GZIP_EXT_MIME: Record<string, string> = {
+      '.js': 'application/javascript; charset=utf-8',
+      '.mjs': 'application/javascript; charset=utf-8',
+      '.css': 'text/css; charset=utf-8',
+      '.html': 'text/html; charset=utf-8',
+      '.svg': 'image/svg+xml',
+      '.json': 'application/json; charset=utf-8',
+    };
+    const MAX_GZIP_CACHE_BYTES = 24 * 1024 * 1024;
+    const MAX_GZIP_CACHE_ENTRIES = 100;
+    const gzipAssetCache = new Map<string, { buf: Buffer; mtimeMs: number; mime: string; etag: string }>();
+    let gzipCacheTotalBytes = 0;
+
+    const getCacheControl = (filePath: string) => {
+      if (filePath.endsWith('index.html')) return 'public, max-age=60, must-revalidate';
+      if (filePath.includes(`${path.sep}assets${path.sep}aistudio${path.sep}`)) return 'public, max-age=86400';
+      if (filePath.includes(`${path.sep}assets${path.sep}`)) return 'public, max-age=31536000, immutable';
+      return 'public, max-age=3600';
+    };
+
+    const resolvedDist = path.resolve(distPath);
+    app.use((req, res, next) => {
+      if (req.method !== 'GET' && req.method !== 'HEAD') {
+        next();
+        return;
+      }
+      const acceptEnc = String(req.headers['accept-encoding'] || '');
+      if (!acceptEnc.includes('gzip')) {
+        next();
+        return;
+      }
+      const reqPath = req.path === '/' ? '/index.html' : req.path;
+      const ext = path.extname(reqPath).toLowerCase();
+      const mime = GZIP_EXT_MIME[ext];
+      if (!mime) {
+        next();
+        return;
+      }
+      const targetFile = path.resolve(resolvedDist, `.${reqPath}`);
+      if (!targetFile.startsWith(resolvedDist + path.sep)) {
+        next();
+        return;
+      }
+      fs.stat(targetFile, (statErr, stat) => {
+        if (statErr || !stat.isFile() || stat.size < 1024) {
+          next();
+          return;
+        }
+        const etag = `W/"${stat.size.toString(16)}-${Math.floor(stat.mtimeMs).toString(16)}-gz"`;
+        res.setHeader('Cache-Control', getCacheControl(targetFile));
+        res.setHeader('Vary', 'Accept-Encoding');
+        if (req.headers['if-none-match'] === etag) {
+          res.status(304).end();
+          return;
+        }
+        const cached = gzipAssetCache.get(targetFile);
+        if (cached && cached.mtimeMs === stat.mtimeMs) {
+          res.setHeader('Content-Type', cached.mime);
+          res.setHeader('Content-Encoding', 'gzip');
+          res.setHeader('ETag', cached.etag);
+          res.end(req.method === 'HEAD' ? undefined : cached.buf);
+          return;
+        }
+        fs.readFile(targetFile, (readErr, raw) => {
+          if (readErr) {
+            next();
+            return;
+          }
+          zlib.gzip(raw, (gzErr, compressed) => {
+            if (gzErr) {
+              next();
+              return;
+            }
+            if (compressed.length <= 8 * 1024 * 1024) {
+              while (
+                gzipAssetCache.size >= MAX_GZIP_CACHE_ENTRIES ||
+                gzipCacheTotalBytes + compressed.length > MAX_GZIP_CACHE_BYTES
+              ) {
+                const oldestKey = gzipAssetCache.keys().next().value;
+                if (!oldestKey) break;
+                const removed = gzipAssetCache.get(oldestKey);
+                gzipAssetCache.delete(oldestKey);
+                if (removed) gzipCacheTotalBytes -= removed.buf.length;
+              }
+              const existing = gzipAssetCache.get(targetFile);
+              if (existing) gzipCacheTotalBytes -= existing.buf.length;
+              gzipAssetCache.set(targetFile, { buf: compressed, mtimeMs: stat.mtimeMs, mime, etag });
+              gzipCacheTotalBytes += compressed.length;
+            }
+            if (res.headersSent) return;
+            res.setHeader('Content-Type', mime);
+            res.setHeader('Content-Encoding', 'gzip');
+            res.setHeader('ETag', etag);
+            res.end(req.method === 'HEAD' ? undefined : compressed);
+          });
+        });
+      });
+    });
+
     app.use(
       express.static(distPath, {
         etag: true,
         lastModified: true,
         setHeaders: (res, filePath) => {
-          if (filePath.endsWith('index.html')) {
-            res.setHeader('Cache-Control', 'public, max-age=60, must-revalidate');
-          } else if (filePath.includes(`${path.sep}assets${path.sep}aistudio${path.sep}`)) {
-            res.setHeader('Cache-Control', 'public, max-age=86400');
-          } else if (filePath.includes(`${path.sep}assets${path.sep}`)) {
-            res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
-          } else {
-            res.setHeader('Cache-Control', 'public, max-age=3600');
-          }
+          res.setHeader('Cache-Control', getCacheControl(filePath));
         },
       })
     );
@@ -835,6 +976,8 @@ Choose the most appropriate remediationAction from:
     });
     server.keepAliveTimeout = 65_000;
     server.headersTimeout = 66_000;
+    server.requestTimeout = 15_000;
+    server.maxRequestsPerSocket = 1000;
     const shutdown = () => {
       void flushUsersAsync().finally(() => process.exit(0));
     };
@@ -874,6 +1017,8 @@ Choose the most appropriate remediationAction from:
     });
     server.keepAliveTimeout = 65_000;
     server.headersTimeout = 66_000;
+    server.requestTimeout = 15_000;
+    server.maxRequestsPerSocket = 1000;
     const shutdown = () => {
       void flushUsersAsync().finally(() => process.exit(0));
     };
@@ -883,6 +1028,10 @@ Choose the most appropriate remediationAction from:
     await viteInitPromise;
   }
 }
+
+process.on('unhandledRejection', (reason) => {
+  console.error('Unhandled promise rejection:', reason);
+});
 
 startServer().catch((err) => {
   console.error('Fatal server startup error:', err);
